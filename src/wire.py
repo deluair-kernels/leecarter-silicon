@@ -20,6 +20,7 @@ WIRE_VERSION = 1
 
 MODE_FULL = 0
 MODE_MATH_PROBE = 1
+MODE_HOT_PROBE = 99
 
 HEADER_FMT = "<8sIIIIIIII d Q Q"
 HEADER_SIZE = struct.calcsize(HEADER_FMT)
@@ -75,8 +76,8 @@ SCALAR_NAMES = [
     "a65_p50",
     "a65_p95",
     "a65_p995",
-    "scr_995_abs",
-    "scr_995_pct",
+    "runoff_995_cap_abs",
+    "runoff_995_cap_pct",
     "kappa_H_mean",
     "kappa_H_p05",
     "kappa_H_p50",
@@ -168,6 +169,8 @@ def pack_math_probe_input(
     ln_in: np.ndarray,
     exp_in: np.ndarray,
     trig_in: np.ndarray,
+    *,
+    mode: int = MODE_MATH_PROBE,
 ) -> bytes:
     a_ln = np.ascontiguousarray(ln_in, dtype="<f8").ravel()
     a_exp = np.ascontiguousarray(exp_in, dtype="<f8").ravel()
@@ -175,11 +178,13 @@ def pack_math_probe_input(
     N = len(a_ln)
     if len(a_exp) != N or len(a_trig) != N:
         raise ValueError("Probe input arrays must have identical length")
+    if mode not in (MODE_MATH_PROBE, MODE_HOT_PROBE):
+        raise ValueError(f"Unsupported probe mode: {mode}")
     hdr = struct.pack(
         HEADER_FMT,
         MAGIC_IN,
         WIRE_VERSION,
-        MODE_MATH_PROBE,
+        mode,
         N,
         0,
         0,
@@ -202,7 +207,7 @@ def unpack_output(raw: bytes) -> FullOutput | ProbeOutput:
     if magic != MAGIC_OUT or ver != WIRE_VERSION:
         raise ValueError(f"Bad output header: magic={magic!r}, version={ver}")
 
-    if mode == MODE_MATH_PROBE:
+    if mode in (MODE_MATH_PROBE, MODE_HOT_PROBE):
         N = A
         expected = OUT_HEADER_SIZE + 32 * N
         if len(raw) != expected:

@@ -3,10 +3,12 @@
  * Compiled with: clang -O3 -mcpu=native
  *
  * Uses <arm_neon.h> explicit 128-bit FP64 NEON intrinsics with the EXACT SAME
- * polynomial coefficients, split-k exp, branchless 2^54 ln, 3-part Cody-Waite
- * cos/sin, 8-path L1-streaming Monte Carlo, Quickselect, pre-touch, hardening
- * rules, and CNTVCT_EL0 / CNTFRQ_EL0 timer boundaries as dist/leecarter_arm64.
- * NEVER handicapped.
+ * polynomial coefficients, full-range split-k exp (4-way interleaved neon_exp_8d),
+ * branchless 2^54 <=2-ULP ln, 3-part Cody-Waite cos/sin, bijective SplitMix64
+ * seeding, 8-path L1-streaming Monte Carlo with telescoped survival & branch-free
+ * period accumulation, incremental-range Quickselect, pre-touch, hardening guards
+ * (deferred output open, TOCTOU-free alias check, checked close), and CNTVCT_EL0 /
+ * CNTFRQ_EL0 timer boundaries as dist/leecarter_arm64. 100% matched, NEVER handicapped.
  */
 
 #include <arm_neon.h>
@@ -98,7 +100,7 @@ static int write_all(int fd, const uint8_t *buf, size_t len) {
 /* Explicit NEON 2D FP64 math primitives matching dist/leecarter_arm64 bit-for-bit */
 static inline float64x2_t neon_exp_2d(float64x2_t x) {
     x = vmaxq_f64(x, vdupq_n_f64(-746.0));
-    x = vminq_f64(x, vdupq_n_f64(709.782712893384));
+    x = vminq_f64(x, vdupq_n_f64(715.0));
     const float64x2_t inv_ln2 = vdupq_n_f64(1.44269504088896340736);
     const float64x2_t ln2_hi = vdupq_n_f64(u64_to_f64(0x3FE62E42FEFA39EFULL));
     const float64x2_t ln2_lo = vdupq_n_f64(u64_to_f64(0x3C7ABC9E3B39803FULL));
@@ -131,6 +133,50 @@ static inline float64x2_t neon_exp_2d(float64x2_t x) {
     return vmulq_f64(vmulq_f64(p, s1), s2);
 }
 
+/* 4-way interleaved (8-lane) full-range split-k exp matching ARM64 hot loop */
+static inline void neon_exp_8d(float64x2_t x[4]) {
+    const float64x2_t vlo = vdupq_n_f64(-746.0);
+    const float64x2_t vhi = vdupq_n_f64(715.0);
+    const float64x2_t inv_ln2 = vdupq_n_f64(1.44269504088896340736);
+    const float64x2_t ln2_hi = vdupq_n_f64(u64_to_f64(0x3FE62E42FEFA39EFULL));
+    const float64x2_t ln2_lo = vdupq_n_f64(u64_to_f64(0x3C7ABC9E3B39803FULL));
+    const float64x2_t c10 = vdupq_n_f64(u64_to_f64(0x3E9289272E8FAE0DULL));
+    const float64x2_t c11 = vdupq_n_f64(u64_to_f64(0x3E5AF80AC1F14964ULL));
+    const float64x2_t c8  = vdupq_n_f64(u64_to_f64(0x3EFA019B850B88EEULL));
+    const float64x2_t c9  = vdupq_n_f64(u64_to_f64(0x3EC71DDEAF704026ULL));
+    const float64x2_t c6  = vdupq_n_f64(u64_to_f64(0x3F56C16C178BA394ULL));
+    const float64x2_t c7  = vdupq_n_f64(u64_to_f64(0x3F2A01A01B391122ULL));
+    const float64x2_t c4  = vdupq_n_f64(u64_to_f64(0x3FA5555555553CE4ULL));
+    const float64x2_t c5  = vdupq_n_f64(u64_to_f64(0x3F8111111110EEC4ULL));
+    const float64x2_t c2  = vdupq_n_f64(u64_to_f64(0x3FE0000000000002ULL));
+    const float64x2_t c3  = vdupq_n_f64(u64_to_f64(0x3FC5555555555559ULL));
+    const float64x2_t one = vdupq_n_f64(1.0);
+    const int64x2_t bias = vdupq_n_s64(1023);
+
+    float64x2_t r[4], r2[4], pe[4], po[4];
+    int64x2_t k[4];
+    for (int i = 0; i < 4; ++i) {
+        float64x2_t xi = vminq_f64(vmaxq_f64(x[i], vlo), vhi);
+        float64x2_t kf = vrndnq_f64(vmulq_f64(xi, inv_ln2));
+        r[i] = vfmsq_f64(vfmsq_f64(xi, kf, ln2_hi), kf, ln2_lo);
+        k[i] = vcvtq_s64_f64(kf);
+        r2[i] = vmulq_f64(r[i], r[i]);
+    }
+    for (int i = 0; i < 4; ++i) { pe[i] = vfmaq_f64(c8, r2[i], c10); po[i] = vfmaq_f64(c9, r2[i], c11); }
+    for (int i = 0; i < 4; ++i) { pe[i] = vfmaq_f64(c6, r2[i], pe[i]); po[i] = vfmaq_f64(c7, r2[i], po[i]); }
+    for (int i = 0; i < 4; ++i) { pe[i] = vfmaq_f64(c4, r2[i], pe[i]); po[i] = vfmaq_f64(c5, r2[i], po[i]); }
+    for (int i = 0; i < 4; ++i) { pe[i] = vfmaq_f64(c2, r2[i], pe[i]); po[i] = vfmaq_f64(c3, r2[i], po[i]); }
+    for (int i = 0; i < 4; ++i) { pe[i] = vfmaq_f64(one, r2[i], pe[i]); po[i] = vfmaq_f64(one, r2[i], po[i]); }
+    for (int i = 0; i < 4; ++i) {
+        float64x2_t p = vfmaq_f64(pe[i], r[i], po[i]);
+        int64x2_t k1 = vshrq_n_s64(k[i], 1);
+        int64x2_t k2 = vsubq_s64(k[i], k1);
+        float64x2_t s1 = vreinterpretq_f64_s64(vshlq_n_s64(vaddq_s64(k1, bias), 52));
+        float64x2_t s2 = vreinterpretq_f64_s64(vshlq_n_s64(vaddq_s64(k2, bias), 52));
+        x[i] = vmulq_f64(vmulq_f64(p, s1), s2);
+    }
+}
+
 static inline float64x2_t neon_ln_2d(float64x2_t x) {
     const float64x2_t min_norm = vdupq_n_f64(u64_to_f64(0x0010000000000000ULL));
     uint64x2_t is_sub = vcgtq_f64(min_norm, x);
@@ -159,8 +205,8 @@ static inline float64x2_t neon_ln_2d(float64x2_t x) {
     p = vfmaq_f64(vdupq_n_f64(1.0 / 7.0), u2, p);
     p = vfmaq_f64(vdupq_n_f64(1.0 / 5.0), u2, p);
     p = vfmaq_f64(vdupq_n_f64(1.0 / 3.0), u2, p);
-    p = vfmaq_f64(one, u2, p);
-    float64x2_t ln_m = vmulq_f64(vmulq_f64(vdupq_n_f64(2.0), u), p);
+    float64x2_t two_u = vmulq_f64(vdupq_n_f64(2.0), u);
+    float64x2_t ln_m = vfmaq_f64(two_u, vmulq_f64(two_u, u2), p);
     const float64x2_t ln2_hi = vdupq_n_f64(u64_to_f64(0x3FE62E42FEFA39EFULL));
     const float64x2_t ln2_lo = vdupq_n_f64(u64_to_f64(0x3C7ABC9E3B39803FULL));
     return vfmaq_f64(vfmaq_f64(ln_m, ef, ln2_lo), ef, ln2_hi);
@@ -217,17 +263,19 @@ static inline double fast_ln_1(double x) {
     return vgetq_lane_f64(neon_ln_2d(vdupq_n_f64(x)), 0);
 }
 
-static inline double sm64_u(uint64_t *st) {
-    uint64_t s = (*st += 0x9E3779B97F4A7C15ULL);
-    uint64_t z = s;
+static inline uint64_t sm64_mix(uint64_t z) {
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-    z = z ^ (z >> 31);
+    return z ^ (z >> 31);
+}
+
+static inline double sm64_u(uint64_t *st) {
+    uint64_t s = (*st += 0x9E3779B97F4A7C15ULL);
+    uint64_t z = sm64_mix(s);
     return ((double)(z >> 11) + 0.5) * 1.11022302462515654042e-16;
 }
 
-static double quickselect_f64(double *arr, size_t n, size_t k) {
-    size_t left = 0, right = n - 1;
+static double quickselect_range(double *arr, size_t left, size_t right, size_t k) {
     while (left < right) {
         if (right == left + 1) {
             if (arr[left] > arr[right]) {
@@ -271,11 +319,17 @@ static void compute_fan_stats(double *arr, size_t M, double out5[5]) {
     double sum = vaddvq_f64(vaddq_f64(vaddq_f64(s0, s1), vaddq_f64(s2, s3)));
     for (; i < M; ++i) sum += arr[i];
     out5[0] = sum / (double)M;
-    double dm = (double)(M - 1);
-    out5[1] = quickselect_f64(arr, M, (size_t)(0.05 * dm));
-    out5[2] = quickselect_f64(arr, M, (size_t)(0.50 * dm));
-    out5[3] = quickselect_f64(arr, M, (size_t)(0.95 * dm));
-    out5[4] = quickselect_f64(arr, M, (size_t)(0.995 * dm));
+    size_t right = M - 1;
+    double dm = (double)right;
+    size_t k05 = (size_t)(0.05 * dm);
+    size_t k50 = (size_t)(0.50 * dm);
+    size_t k95 = (size_t)(0.95 * dm);
+    size_t k995 = (size_t)(0.995 * dm);
+    /* Matched incremental-range Quickselect narrowing left monotonically */
+    out5[1] = quickselect_range(arr, 0, right, k05);
+    out5[2] = quickselect_range(arr, k05, right, k50);
+    out5[3] = quickselect_range(arr, k50, right, k95);
+    out5[4] = quickselect_range(arr, k95, right, k995);
 }
 
 static void life_exp_scalar(const double *mx, uint32_t A, uint32_t x_ann, double *e0, double *eann) {
@@ -346,22 +400,13 @@ int main(int argc, char **argv) {
     struct stat st_in;
     if (fstat(in_fd, &st_in) != 0) { close(in_fd); return EXIT_INPUT_IO; }
 
-    int out_fd = open(argv[2], O_WRONLY | O_CREAT, 0644);
-    if (out_fd < 0) { close(in_fd); return EXIT_OUTPUT_IO; }
-    struct stat st_out;
-    if (fstat(out_fd, &st_out) != 0) { close(in_fd); close(out_fd); return EXIT_OUTPUT_IO; }
-    if (st_in.st_dev == st_out.st_dev && st_in.st_ino == st_out.st_ino) {
-        close(in_fd); close(out_fd); return EXIT_ALIAS;
-    }
-
     if (st_in.st_size < 64 || st_in.st_size > 64 * 1024 * 1024) {
-        close(in_fd); close(out_fd); return EXIT_BAD_DIMS;
+        close(in_fd); return EXIT_BAD_DIMS;
     }
     size_t in_sz = (size_t)st_in.st_size;
     uint8_t *in_buf = mmap(NULL, in_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (in_buf == MAP_FAILED) { close(in_fd); close(out_fd); return EXIT_INPUT_IO; }
-    if (read_all(in_fd, in_buf, in_sz) != 0) { close(in_fd); close(out_fd); return EXIT_INPUT_IO; }
-    close(in_fd);
+    if (in_buf == MAP_FAILED) { close(in_fd); return EXIT_INPUT_IO; }
+    if (read_all(in_fd, in_buf, in_sz) != 0) { close(in_fd); return EXIT_INPUT_IO; }
 
     uint64_t magic, seed, reserved;
     uint32_t ver, mode, A, T, H, x_ann, M, n_bdv;
@@ -381,58 +426,95 @@ int main(int argc, char **argv) {
 
     uint64_t expect_magic;
     memcpy(&expect_magic, "LCRTIN01", 8);
-    if (magic != expect_magic || ver != 1 || reserved != 0 || (mode != 0 && mode != 1)) {
-        close(out_fd); return EXIT_BAD_HEADER;
+    if (magic != expect_magic || ver != 1 || reserved != 0 || (mode != 0 && mode != 1 && mode != 99)) {
+        close(in_fd); return EXIT_BAD_HEADER;
     }
 
     uint8_t *out_buf = NULL;
     size_t out_sz = 0;
 
-    if (mode == 1) {
+    if (mode == 1 || mode == 99) {
         uint32_t N = A;
         if (N < 1 || N > 65536 || T || H || x_ann || M || n_bdv || in_sz != 64 + 24ULL * N) {
-            close(out_fd); return EXIT_BAD_DIMS;
+            close(in_fd); return EXIT_BAD_DIMS;
         }
+        if (check_finite_buf(&disc, 1)) { close(in_fd); return EXIT_BAD_DOMAIN; }
+        if (disc != 0.0) { close(in_fd); return EXIT_BAD_DIMS; }
+
         const double *ln_in = (const double *)(in_buf + 64);
         const double *exp_in = ln_in + N;
         const double *trig_in = exp_in + N;
         if (check_pos_finite_buf(ln_in, N) || check_finite_buf(exp_in, N) || check_finite_buf(trig_in, N)) {
-            close(out_fd); return EXIT_BAD_DOMAIN;
+            close(in_fd); return EXIT_BAD_DOMAIN;
         }
         for (uint32_t i = 0; i < N; ++i) {
-            if (fabs(trig_in[i]) > 1e7) { close(out_fd); return EXIT_BAD_DOMAIN; }
+            if (fabs(trig_in[i]) > 1e7) { close(in_fd); return EXIT_BAD_DOMAIN; }
         }
         out_sz = 64 + 32ULL * N;
         out_buf = mmap(NULL, out_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (out_buf == MAP_FAILED) { close(out_fd); return EXIT_OUTPUT_IO; }
+        if (out_buf == MAP_FAILED) { close(in_fd); return EXIT_OUTPUT_IO; }
         double *ln_out = (double *)(out_buf + 64);
         double *exp_out = ln_out + N;
         double *cos_out = exp_out + N;
         double *sin_out = cos_out + N;
         uint64_t t0 = read_cntvct();
-        uint32_t i = 0;
-        for (; i + 1 < N; i += 2) {
-            vst1q_f64(ln_out + i, neon_ln_2d(vld1q_f64(ln_in + i)));
-            vst1q_f64(exp_out + i, neon_exp_2d(vld1q_f64(exp_in + i)));
-            float64x2_t vc, vs;
-            neon_cos_sin_2d(vld1q_f64(trig_in + i), &vc, &vs);
-            vst1q_f64(cos_out + i, vc);
-            vst1q_f64(sin_out + i, vs);
-        }
-        if (i < N) {
-            ln_out[i] = fast_ln_1(ln_in[i]);
-            exp_out[i] = fast_exp_1(exp_in[i]);
-            float64x2_t vc, vs;
-            neon_cos_sin_2d(vdupq_n_f64(trig_in[i]), &vc, &vs);
-            cos_out[i] = vgetq_lane_f64(vc, 0);
-            sin_out[i] = vgetq_lane_f64(vs, 0);
+        if (mode == 99) {
+            uint32_t i = 0;
+            for (; i + 8 <= N; i += 8) {
+                float64x2_t ev[4];
+                for (int p = 0; p < 4; ++p) {
+                    vst1q_f64(ln_out + i + 2 * p, neon_ln_2d(vld1q_f64(ln_in + i + 2 * p)));
+                    ev[p] = vld1q_f64(exp_in + i + 2 * p);
+                    float64x2_t vc, vs;
+                    neon_cos_sin_2d(vld1q_f64(trig_in + i + 2 * p), &vc, &vs);
+                    vst1q_f64(cos_out + i + 2 * p, vc);
+                    vst1q_f64(sin_out + i + 2 * p, vs);
+                }
+                neon_exp_8d(ev);
+                for (int p = 0; p < 4; ++p) vst1q_f64(exp_out + i + 2 * p, ev[p]);
+            }
+            if (i < N) {
+                double eb[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+                uint32_t rem = N - i;
+                for (uint32_t k = 0; k < rem; ++k) {
+                    ln_out[i + k] = fast_ln_1(ln_in[i + k]);
+                    eb[k] = exp_in[i + k];
+                    float64x2_t vc, vs;
+                    neon_cos_sin_2d(vdupq_n_f64(trig_in[i + k]), &vc, &vs);
+                    cos_out[i + k] = vgetq_lane_f64(vc, 0);
+                    sin_out[i + k] = vgetq_lane_f64(vs, 0);
+                }
+                float64x2_t ev[4];
+                for (int p = 0; p < 4; ++p) ev[p] = vld1q_f64(eb + 2 * p);
+                neon_exp_8d(ev);
+                for (int p = 0; p < 4; ++p) vst1q_f64(eb + 2 * p, ev[p]);
+                for (uint32_t k = 0; k < rem; ++k) exp_out[i + k] = eb[k];
+            }
+        } else {
+            uint32_t i = 0;
+            for (; i + 1 < N; i += 2) {
+                vst1q_f64(ln_out + i, neon_ln_2d(vld1q_f64(ln_in + i)));
+                vst1q_f64(exp_out + i, neon_exp_2d(vld1q_f64(exp_in + i)));
+                float64x2_t vc, vs;
+                neon_cos_sin_2d(vld1q_f64(trig_in + i), &vc, &vs);
+                vst1q_f64(cos_out + i, vc);
+                vst1q_f64(sin_out + i, vs);
+            }
+            if (i < N) {
+                ln_out[i] = fast_ln_1(ln_in[i]);
+                exp_out[i] = fast_exp_1(exp_in[i]);
+                float64x2_t vc, vs;
+                neon_cos_sin_2d(vdupq_n_f64(trig_in[i]), &vc, &vs);
+                cos_out[i] = vgetq_lane_f64(vc, 0);
+                sin_out[i] = vgetq_lane_f64(vs, 0);
+            }
         }
         uint64_t t1 = read_cntvct();
-        if (check_finite_buf(ln_out, 4ULL * N)) { close(out_fd); return EXIT_NONFINITE_OUTPUT; }
+        if (check_finite_buf(ln_out, 4ULL * N)) { close(in_fd); return EXIT_NONFINITE_OUTPUT; }
         memcpy(out_buf + 0, "LCRTOUT1", 8);
         uint32_t z0 = 0, one = 1;
         uint64_t dt = t1 - t0, fq = read_cntfrq(), z64 = 0;
-        memcpy(out_buf + 8, &one, 4); memcpy(out_buf + 12, &one, 4);
+        memcpy(out_buf + 8, &one, 4); memcpy(out_buf + 12, &mode, 4);
         memcpy(out_buf + 16, &N, 4); memcpy(out_buf + 20, &z0, 4);
         memcpy(out_buf + 24, &z0, 4); memcpy(out_buf + 28, &z0, 4);
         memcpy(out_buf + 32, &dt, 8); memcpy(out_buf + 40, &fq, 8);
@@ -440,18 +522,18 @@ int main(int argc, char **argv) {
     } else {
         if (A < 2 || A > 128 || T < 3 || T > 256 || H < 1 || H > 80 || x_ann >= A - 1 ||
             M < 1 || M > 200000 || n_bdv < 1 || n_bdv > 500 || in_sz != 64 + 16ULL * A * T) {
-            close(out_fd); return EXIT_BAD_DIMS;
+            close(in_fd); return EXIT_BAD_DIMS;
         }
         const double *D = (const double *)(in_buf + 64);
         const double *E = D + (size_t)A * T;
         if (check_finite_buf(&disc, 1) || disc < 0.0 || disc > 0.50 ||
             check_pos_finite_buf(D, (size_t)A * T) || check_pos_finite_buf(E, (size_t)A * T)) {
-            close(out_fd); return EXIT_BAD_DOMAIN;
+            close(in_fd); return EXIT_BAD_DOMAIN;
         }
 
         size_t arena_sz = 2 * 1024 * 1024 + 40ULL * (M + 16);
         uint8_t *arena = mmap(NULL, arena_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (arena == MAP_FAILED) { close(out_fd); return EXIT_OUTPUT_IO; }
+        if (arena == MAP_FAILED) { close(in_fd); return EXIT_OUTPUT_IO; }
         for (size_t off = 0; off < arena_sz; off += 16384) arena[off] = 0;
 
         size_t cur = 0;
@@ -520,9 +602,11 @@ int main(int argc, char **argv) {
             u_vec[x] = s; u2 += s * s;
         }
         double sigma1 = sqrt(u2);
+        if (!(sigma1 > 0.0)) { close(in_fd); return EXIT_NONFINITE_OUTPUT; }
         double svd_r2 = (frob2 > 0.0) ? (u2 / frob2) : 1.0;
         double Sb = 0.0;
         for (uint32_t x = 0; x < A; ++x) { u_vec[x] /= sigma1; Sb += u_vec[x]; }
+        if (!(fabs(Sb) > 0.0)) { close(in_fd); return EXIT_NONFINITE_OUTPUT; }
         if (Sb < 0.0) {
             Sb = -Sb;
             for (uint32_t x = 0; x < A; ++x) u_vec[x] = -u_vec[x];
@@ -650,6 +734,7 @@ int main(int argc, char **argv) {
                 if (st > 0.5) st = 0.5; if (st < -0.5) st = -0.5;
                 b_bdv[x] += st; bsum += b_bdv[x];
             }
+            if (!(fabs(bsum) > 0.0)) { close(in_fd); return EXIT_NONFINITE_OUTPUT; }
             for (uint32_t x = 0; x < A; ++x) b_bdv[x] /= bsum;
             for (uint32_t t = 0; t < T; ++t) k_bdv[t] *= bsum;
         }
@@ -666,7 +751,7 @@ int main(int argc, char **argv) {
         for (uint32_t x = 0; x < A; ++x) { vpow[x] = vk; vk *= v_disc; }
         double base_a65_static = static_annuity_scalar(u_vec, A, x_ann, v_disc);
 
-        /* Stage 4: RWD + 8-path NEON Monte Carlo */
+        /* Stage 4: RWD + 8-path NEON Monte Carlo (matched telescoped survival + 4-way exp!) */
         uint64_t t_mc0 = read_cntvct();
         double rwd_mu = (k_bdv[T - 1] - k_bdv[0]) / (double)(T - 1);
         double s2 = 0.0;
@@ -687,12 +772,14 @@ int main(int argc, char **argv) {
         const float64x2_t v_half = vdupq_n_f64(0.5);
         const float64x2_t v_zero = vdupq_n_f64(0.0);
         const float64x2_t v_d = vdupq_n_f64(v_disc);
+        const float64x2_t v_asep0 = vdupq_n_f64(0.1);
+        const float64x2_t v_1p4 = vdupq_n_f64(1.4);
 
         for (uint32_t m = 0; m < M; m += 8) {
             uint32_t act = (M - m < 8) ? (M - m) : 8;
             uint64_t st[8];
             for (uint32_t l = 0; l < 8; ++l) {
-                st[l] = seed ^ ((uint64_t)(m + l + 1) * 0x9E3779B97F4A7C15ULL);
+                st[l] = sm64_mix(seed ^ ((uint64_t)(m + l + 1) * 0x9E3779B97F4A7C15ULL));
             }
             float64x2_t mu_p[4], spare[4], kcur[4];
             boxmuller_8_neon(st, mu_p, spare);
@@ -726,18 +813,21 @@ int main(int argc, char **argv) {
                     }
                 }
             }
-            /* Cohort */
+            /* Cohort: matched telescoped survival + 4-way split-k neon_exp_8d */
             float64x2_t S[4], ecoh[4], a65[4];
-            for (int p = 0; p < 4; ++p) { S[p] = v_one; ecoh[p] = v_zero; a65[p] = v_zero; }
+            for (int p = 0; p < 4; ++p) { S[p] = v_one; ecoh[p] = v_half; a65[p] = v_zero; }
             for (uint32_t k_step = 0; k_step < A - 1 - x_ann; ++k_step) {
                 uint32_t age = x_ann + k_step;
                 uint32_t hi = (k_step < H - 1) ? k_step : (H - 1);
                 float64x2_t va = vdupq_n_f64(a_bdv[age]), vb = vdupq_n_f64(b_bdv[age]), vp = vdupq_n_f64(vpow[k_step]);
+                float64x2_t ev[4];
+                for (int p = 0; p < 4; ++p) ev[p] = vfmaq_f64(va, vb, k_chunk[hi][p]);
+                neon_exp_8d(ev);
+                for (int p = 0; p < 4; ++p) ev[p] = vnegq_f64(ev[p]);
+                neon_exp_8d(ev);
                 for (int p = 0; p < 4; ++p) {
-                    float64x2_t mc = neon_exp_2d(vfmaq_f64(va, vb, k_chunk[hi][p]));
-                    float64x2_t pc = neon_exp_2d(vnegq_f64(mc));
-                    float64x2_t Sn = vmulq_f64(S[p], pc);
-                    ecoh[p] = vfmaq_f64(ecoh[p], v_half, vaddq_f64(S[p], Sn));
+                    float64x2_t Sn = vmulq_f64(S[p], ev[p]);
+                    ecoh[p] = vaddq_f64(ecoh[p], Sn);
                     a65[p] = vfmaq_f64(a65[p], vp, Sn);
                     S[p] = Sn;
                 }
@@ -746,12 +836,15 @@ int main(int argc, char **argv) {
                 uint32_t k_step = A - 1 - x_ann;
                 uint32_t hi = (k_step < H - 1) ? k_step : (H - 1);
                 float64x2_t va = vdupq_n_f64(a_bdv[A - 1]), vb = vdupq_n_f64(b_bdv[A - 1]), vpn = vdupq_n_f64(vpow[k_step]);
+                float64x2_t mt[4], pt[4];
+                for (int p = 0; p < 4; ++p) mt[p] = vfmaq_f64(va, vb, k_chunk[hi][p]);
+                neon_exp_8d(mt);
+                for (int p = 0; p < 4; ++p) pt[p] = vnegq_f64(mt[p]);
+                neon_exp_8d(pt);
                 for (int p = 0; p < 4; ++p) {
-                    float64x2_t mt = neon_exp_2d(vfmaq_f64(va, vb, k_chunk[hi][p]));
-                    float64x2_t pt = neon_exp_2d(vnegq_f64(mt));
-                    ecoh[p] = vaddq_f64(ecoh[p], vdivq_f64(S[p], mt));
-                    float64x2_t vpt = vmulq_f64(v_d, pt);
-                    a65[p] = vaddq_f64(a65[p], vdivq_f64(vmulq_f64(S[p], vmulq_f64(vpn, pt)), vsubq_f64(v_one, vpt)));
+                    ecoh[p] = vaddq_f64(vfmsq_f64(ecoh[p], S[p], v_half), vdivq_f64(S[p], mt[p]));
+                    float64x2_t vpt = vmulq_f64(v_d, pt[p]);
+                    a65[p] = vaddq_f64(a65[p], vdivq_f64(vmulq_f64(S[p], vmulq_f64(vpn, pt[p])), vsubq_f64(v_one, vpt)));
                 }
                 if (act == 8) {
                     for (int p = 0; p < 4; ++p) {
@@ -764,32 +857,59 @@ int main(int argc, char **argv) {
                     for (uint32_t l = 0; l < act; ++l) { e65C_arr[m + l] = te[l]; a65_arr[m + l] = ta[l]; }
                 }
             }
-            /* Period H */
-            float64x2_t lp[4], T0[4], T65[4], l65[4];
-            for (int p = 0; p < 4; ++p) { lp[p] = v_one; l65[p] = v_one; T0[p] = v_zero; T65[p] = v_zero; }
-            for (uint32_t x = 0; x < A - 1; ++x) {
-                if (x == x_ann) { for (int p = 0; p < 4; ++p) l65[p] = lp[p]; }
+            /* Period H: matched peeled age-0 + branch-free telescoped survival */
+            float64x2_t lp[4], Srun[4], T0at65[4], l65[4];
+            {
+                float64x2_t va = vdupq_n_f64(a_bdv[0]), vb = vdupq_n_f64(b_bdv[0]);
+                for (int p = 0; p < 4; ++p) lp[p] = vfmaq_f64(va, vb, kcur[p]);
+                neon_exp_8d(lp);
+                for (int p = 0; p < 4; ++p) lp[p] = vnegq_f64(lp[p]);
+                neon_exp_8d(lp);
+                for (int p = 0; p < 4; ++p) Srun[p] = vfmaq_f64(v_asep0, v_1p4, lp[p]);
+            }
+            if (x_ann == 0) {
+                for (int p = 0; p < 4; ++p) { l65[p] = v_one; T0at65[p] = v_zero; }
+            }
+            for (uint32_t x = 1; x < x_ann; ++x) {
                 float64x2_t va = vdupq_n_f64(a_bdv[x]), vb = vdupq_n_f64(b_bdv[x]);
-                float64x2_t asep = vdupq_n_f64((x == 0) ? 0.1 : 0.5);
-                float64x2_t a1 = vdupq_n_f64((x == 0) ? 0.9 : 0.5);
+                float64x2_t ev[4];
+                for (int p = 0; p < 4; ++p) ev[p] = vfmaq_f64(va, vb, kcur[p]);
+                neon_exp_8d(ev);
+                for (int p = 0; p < 4; ++p) ev[p] = vnegq_f64(ev[p]);
+                neon_exp_8d(ev);
                 for (int p = 0; p < 4; ++p) {
-                    float64x2_t mh = neon_exp_2d(vfmaq_f64(va, vb, kcur[p]));
-                    float64x2_t ph = neon_exp_2d(vnegq_f64(mh));
-                    float64x2_t ln = vmulq_f64(lp[p], ph);
-                    float64x2_t Lx = vfmaq_f64(vmulq_f64(lp[p], asep), ln, a1);
-                    T0[p] = vaddq_f64(T0[p], Lx);
-                    if (x >= x_ann) T65[p] = vaddq_f64(T65[p], Lx);
-                    lp[p] = ln;
+                    lp[p] = vmulq_f64(lp[p], ev[p]);
+                    Srun[p] = vaddq_f64(Srun[p], lp[p]);
+                }
+            }
+            if (x_ann > 0) {
+                for (int p = 0; p < 4; ++p) {
+                    l65[p] = lp[p];
+                    T0at65[p] = vfmsq_f64(Srun[p], lp[p], v_half);
+                }
+            }
+            uint32_t x_start = (x_ann > 1) ? x_ann : 1;
+            for (uint32_t x = x_start; x < A - 1; ++x) {
+                float64x2_t va = vdupq_n_f64(a_bdv[x]), vb = vdupq_n_f64(b_bdv[x]);
+                float64x2_t ev[4];
+                for (int p = 0; p < 4; ++p) ev[p] = vfmaq_f64(va, vb, kcur[p]);
+                neon_exp_8d(ev);
+                for (int p = 0; p < 4; ++p) ev[p] = vnegq_f64(ev[p]);
+                neon_exp_8d(ev);
+                for (int p = 0; p < 4; ++p) {
+                    lp[p] = vmulq_f64(lp[p], ev[p]);
+                    Srun[p] = vaddq_f64(Srun[p], lp[p]);
                 }
             }
             {
                 float64x2_t va = vdupq_n_f64(a_bdv[A - 1]), vb = vdupq_n_f64(b_bdv[A - 1]);
-                float64x2_t e0v[4], e65v[4];
+                float64x2_t ml[4], e0v[4], e65v[4];
+                for (int p = 0; p < 4; ++p) ml[p] = vfmaq_f64(va, vb, kcur[p]);
+                neon_exp_8d(ml);
                 for (int p = 0; p < 4; ++p) {
-                    float64x2_t ml = neon_exp_2d(vfmaq_f64(va, vb, kcur[p]));
-                    float64x2_t Ll = vdivq_f64(lp[p], ml);
-                    e0v[p] = vaddq_f64(T0[p], Ll);
-                    e65v[p] = vdivq_f64(vaddq_f64(T65[p], Ll), l65[p]);
+                    float64x2_t Ll = vdivq_f64(lp[p], ml[p]);
+                    e0v[p] = vaddq_f64(vfmsq_f64(Srun[p], lp[p], v_half), Ll);
+                    e65v[p] = vdivq_f64(vsubq_f64(e0v[p], T0at65[p]), l65[p]);
                 }
                 if (act == 8) {
                     for (int p = 0; p < 4; ++p) {
@@ -847,7 +967,7 @@ int main(int argc, char **argv) {
         memcpy(dst, kpm, H * 8); dst += H;
         memcpy(dst, kpsq, H * 8); dst += H;
 
-        if (check_finite_buf(sc, (out_sz - 64) / 8)) { close(out_fd); return EXIT_NONFINITE_OUTPUT; }
+        if (check_finite_buf(sc, (out_sz - 64) / 8)) { close(in_fd); return EXIT_NONFINITE_OUTPUT; }
 
         uint32_t one = 1, z0 = 0;
         uint64_t dt = t1 - t0, fq = read_cntfrq(), dbdv = t_bdv1 - t_bdv0, dmc = t_mc1 - t_mc0;
@@ -859,6 +979,15 @@ int main(int argc, char **argv) {
         memcpy(out_buf + 48, &dbdv, 8); memcpy(out_buf + 56, &dmc, 8);
     }
 
+    /* Deferred output open (NO empty file on validation/compute error) + TOCTOU-free alias check */
+    int out_fd = open(argv[2], O_WRONLY | O_CREAT, 0644);
+    if (out_fd < 0) { close(in_fd); return EXIT_OUTPUT_IO; }
+    struct stat st_out;
+    if (fstat(out_fd, &st_out) != 0) { close(in_fd); close(out_fd); return EXIT_OUTPUT_IO; }
+    if (st_in.st_dev == st_out.st_dev && st_in.st_ino == st_out.st_ino) {
+        close(in_fd); close(out_fd); return EXIT_ALIAS;
+    }
+    if (close(in_fd) != 0) { close(out_fd); return EXIT_INPUT_IO; }
     if (ftruncate(out_fd, 0) != 0) { close(out_fd); return EXIT_OUTPUT_IO; }
     if (write_all(out_fd, out_buf, out_sz) != 0) { close(out_fd); return EXIT_OUTPUT_IO; }
     if (close(out_fd) != 0) return EXIT_OUTPUT_IO;

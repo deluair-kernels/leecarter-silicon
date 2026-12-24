@@ -450,8 +450,12 @@ def verify_manifest() -> int:
 
     try:
         manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError) as exc:
         print(f"FAIL: could not parse data/manifest.json: {exc}", file=sys.stderr)
+        return 1
+
+    if not isinstance(manifest, dict):
+        print("FAIL: data/manifest.json root must be a JSON object", file=sys.stderr)
         return 1
 
     files = manifest.get("files")
@@ -459,14 +463,49 @@ def verify_manifest() -> int:
         print("FAIL: data/manifest.json has empty or invalid 'files' list", file=sys.stderr)
         return 1
 
-    expected_set = {f"raw/{fname}" for fname, _, _ in expected_raw_specs()} | {
-        "processed/us_mortality_panel.json"
+    expected_url_map: dict[str, str] = {
+        f"raw/{fname}": url for fname, url, _ in expected_raw_specs()
     }
+    expected_url_map["processed/us_mortality_panel.json"] = "derived://from_pinned_raw_sources"
+    expected_set = set(expected_url_map.keys())
+
+    file_count = manifest.get("file_count")
+    if isinstance(file_count, bool) or not isinstance(file_count, int) or file_count != len(files) or file_count != len(expected_set):
+        print(
+            f"FAIL: manifest file_count mismatch: file_count={file_count!r}, "
+            f"entries={len(files)}, expected={len(expected_set)}",
+            file=sys.stderr,
+        )
+        return 1
+
+    sha_re = re.compile(r"^[0-9a-f]{64}$")
     manifest_map: dict[str, dict[str, object]] = {}
     for item in files:
+        if not isinstance(item, dict):
+            print("FAIL: non-object entry in manifest 'files' list", file=sys.stderr)
+            return 1
         rel = item.get("path")
         if not isinstance(rel, str) or rel in manifest_map:
             print(f"FAIL: invalid or duplicate manifest entry: {rel!r}", file=sys.stderr)
+            return 1
+        url = item.get("url")
+        if not isinstance(url, str) or not url.strip():
+            print(f"FAIL: missing or empty source URL on manifest entry {rel!r}", file=sys.stderr)
+            return 1
+        if rel in expected_url_map and url != expected_url_map[rel]:
+            print(f"FAIL: source URL mismatch on {rel!r}: got {url!r}", file=sys.stderr)
+            return 1
+        desc = item.get("description")
+        if not isinstance(desc, str) or not desc.strip():
+            print(f"FAIL: missing description on manifest entry {rel!r}", file=sys.stderr)
+            return 1
+        nbytes = item.get("bytes")
+        if isinstance(nbytes, bool) or not isinstance(nbytes, int) or nbytes <= 0:
+            print(f"FAIL: invalid byte count on manifest entry {rel!r}: {nbytes!r}", file=sys.stderr)
+            return 1
+        sha = item.get("sha256")
+        if not isinstance(sha, str) or not sha_re.match(sha):
+            print(f"FAIL: invalid sha256 format on manifest entry {rel!r}", file=sys.stderr)
             return 1
         manifest_map[rel] = item
 
@@ -476,16 +515,23 @@ def verify_manifest() -> int:
         print(f"FAIL: manifest file set mismatch | missing={missing[:5]} extra={extra[:5]}", file=sys.stderr)
         return 1
 
-    # Discover actual files on disk under data/raw and data/processed (reject any extra/unexpected files!)
+    # Discover actual entries on disk under data/raw and data/processed (reject symlinks & extra files!)
     actual_on_disk: set[str] = set()
     for sub in ("raw", "processed"):
         sub_dir = DATA_DIR / sub
-        if not sub_dir.is_dir():
-            print(f"FAIL: missing directory data/{sub}", file=sys.stderr)
+        if sub_dir.is_symlink() or not sub_dir.is_dir():
+            print(f"FAIL: missing or invalid directory data/{sub}", file=sys.stderr)
             return 1
         for p in sub_dir.rglob("*"):
-            if p.is_file():
-                actual_on_disk.add(p.relative_to(DATA_DIR).as_posix())
+            if p.is_symlink():
+                print(f"FAIL: unexpected symlink in data tree: {p.relative_to(DATA_DIR).as_posix()}", file=sys.stderr)
+                return 1
+            if p.is_dir():
+                continue
+            if not p.is_file():
+                print(f"FAIL: unexpected non-regular file in data tree: {p.relative_to(DATA_DIR).as_posix()}", file=sys.stderr)
+                return 1
+            actual_on_disk.add(p.relative_to(DATA_DIR).as_posix())
 
     if actual_on_disk != expected_set:
         missing = sorted(expected_set - actual_on_disk)

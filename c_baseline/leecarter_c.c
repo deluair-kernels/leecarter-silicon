@@ -2,11 +2,13 @@
  * Fair Scalar C Baseline for leecarter-silicon
  * Compiled with: clang -O3 -mcpu=native -fno-tree-vectorize -fno-slp-vectorize
  *
- * Uses the exact same wire format, exit codes, TOCTOU-free aliasing guard,
- * private MAP_PRIVATE|MAP_ANON input copy, IEEE-754 0x7FF finiteness guards,
- * polynomial math kernels (identical coefficients, zero libm calls), SplitMix64
- * PRNG, Box-Muller, 8-path L1-streaming Monte Carlo, Quickselect, pre-touch,
- * and CNTVCT_EL0 / CNTFRQ_EL0 timer boundaries as dist/leecarter_arm64.
+ * Uses the EXACT SAME wire format, exit codes, deferred output open,
+ * TOCTOU-free aliasing guard, checked input/output close, private
+ * MAP_PRIVATE|MAP_ANON input copy, IEEE-754 0x7FF finiteness guards,
+ * full-range split-k exp, <=2-ULP ln, 3-part Cody-Waite cos/sin, bijective
+ * SplitMix64 seeding, Box-Muller, 8-path L1-streaming Monte Carlo with
+ * telescoped survival & branch-free period accumulation, incremental-range
+ * Quickselect, pre-touch, and hardware timer boundaries as dist/leecarter_arm64.
  */
 
 #include <errno.h>
@@ -18,6 +20,9 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if !defined(__aarch64__)
+#include <time.h>
+#endif
 
 enum {
     EXIT_OK_CODE = 0,
@@ -31,6 +36,7 @@ enum {
     EXIT_NONFINITE_OUTPUT = 25
 };
 
+#if defined(__aarch64__)
 static inline uint64_t read_cntvct(void) {
     uint64_t v;
     __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
@@ -42,6 +48,17 @@ static inline uint64_t read_cntfrq(void) {
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v));
     return v;
 }
+#else
+static inline uint64_t read_cntvct(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static inline uint64_t read_cntfrq(void) {
+    return 1000000000ULL;
+}
+#endif
 
 static inline double u64_to_f64(uint64_t u) {
     double d;
@@ -100,10 +117,10 @@ static int write_all(int fd, const uint8_t *buf, size_t len) {
     return 0;
 }
 
-/* Identical polynomial math kernels to dist/leecarter_arm64 */
+/* Identical full-range split-k polynomial math kernels to dist/leecarter_arm64 */
 static inline double fast_exp_s(double x) {
     if (x < -746.0) x = -746.0;
-    if (x > 709.782712893384) x = 709.782712893384;
+    if (x > 715.0) x = 715.0;
     const double inv_ln2 = 1.44269504088896340736;
     const double ln2_hi = u64_to_f64(0x3FE62E42FEFA39EFULL);
     const double ln2_lo = u64_to_f64(0x3C7ABC9E3B39803FULL);
@@ -159,8 +176,8 @@ static inline double fast_ln_s(double x) {
     p = fma(u2, p, 1.0 / 7.0);
     p = fma(u2, p, 1.0 / 5.0);
     p = fma(u2, p, 1.0 / 3.0);
-    p = fma(u2, p, 1.0);
-    double ln_m = (2.0 * u) * p;
+    double two_u = 2.0 * u;
+    double ln_m = fma(two_u * u2, p, two_u);
     const double ln2_hi = u64_to_f64(0x3FE62E42FEFA39EFULL);
     const double ln2_lo = u64_to_f64(0x3C7ABC9E3B39803FULL);
     double ef = (double)e;
@@ -207,17 +224,19 @@ static inline void fast_cos_sin_s(double x, double *out_c, double *out_s) {
     *out_s = sr;
 }
 
-static inline double sm64_u(uint64_t *st) {
-    uint64_t s = (*st += 0x9E3779B97F4A7C15ULL);
-    uint64_t z = s;
+static inline uint64_t sm64_mix(uint64_t z) {
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-    z = z ^ (z >> 31);
+    return z ^ (z >> 31);
+}
+
+static inline double sm64_u(uint64_t *st) {
+    uint64_t s = (*st += 0x9E3779B97F4A7C15ULL);
+    uint64_t z = sm64_mix(s);
     return ((double)(z >> 11) + 0.5) * 1.11022302462515654042e-16;
 }
 
-static double quickselect_f64(double *arr, size_t n, size_t k) {
-    size_t left = 0, right = n - 1;
+static double quickselect_range(double *arr, size_t left, size_t right, size_t k) {
     while (left < right) {
         if (right == left + 1) {
             if (arr[left] > arr[right]) {
@@ -253,11 +272,17 @@ static void compute_fan_stats(double *arr, size_t M, double out5[5]) {
     double sum = 0.0;
     for (size_t i = 0; i < M; ++i) sum += arr[i];
     out5[0] = sum / (double)M;
-    double dm = (double)(M - 1);
-    out5[1] = quickselect_f64(arr, M, (size_t)(0.05 * dm));
-    out5[2] = quickselect_f64(arr, M, (size_t)(0.50 * dm));
-    out5[3] = quickselect_f64(arr, M, (size_t)(0.95 * dm));
-    out5[4] = quickselect_f64(arr, M, (size_t)(0.995 * dm));
+    size_t right = M - 1;
+    double dm = (double)right;
+    size_t k05 = (size_t)(0.05 * dm);
+    size_t k50 = (size_t)(0.50 * dm);
+    size_t k95 = (size_t)(0.95 * dm);
+    size_t k995 = (size_t)(0.995 * dm);
+    /* Matched incremental-range Quickselect narrowing left monotonically */
+    out5[1] = quickselect_range(arr, 0, right, k05);
+    out5[2] = quickselect_range(arr, k05, right, k50);
+    out5[3] = quickselect_range(arr, k50, right, k95);
+    out5[4] = quickselect_range(arr, k95, right, k995);
 }
 
 static void life_exp_scalar(const double *mx, uint32_t A, uint32_t x_ann, double *e0, double *eann) {
@@ -311,24 +336,13 @@ int main(int argc, char **argv) {
     struct stat st_in;
     if (fstat(in_fd, &st_in) != 0) { close(in_fd); return EXIT_INPUT_IO; }
 
-    /* TOCTOU-free Aliasing Guard: open WITHOUT O_TRUNC, fstat, check (dev, ino) first! */
-    int out_fd = open(argv[2], O_WRONLY | O_CREAT, 0644);
-    if (out_fd < 0) { close(in_fd); return EXIT_OUTPUT_IO; }
-    struct stat st_out;
-    if (fstat(out_fd, &st_out) != 0) { close(in_fd); close(out_fd); return EXIT_OUTPUT_IO; }
-    if (st_in.st_dev == st_out.st_dev && st_in.st_ino == st_out.st_ino) {
-        close(in_fd); close(out_fd);
-        return EXIT_ALIAS;
-    }
-
     if (st_in.st_size < 64 || st_in.st_size > 64 * 1024 * 1024) {
-        close(in_fd); close(out_fd); return EXIT_BAD_DIMS;
+        close(in_fd); return EXIT_BAD_DIMS;
     }
     size_t in_sz = (size_t)st_in.st_size;
     uint8_t *in_buf = mmap(NULL, in_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (in_buf == MAP_FAILED) { close(in_fd); close(out_fd); return EXIT_INPUT_IO; }
-    if (read_all(in_fd, in_buf, in_sz) != 0) { close(in_fd); close(out_fd); return EXIT_INPUT_IO; }
-    close(in_fd);
+    if (in_buf == MAP_FAILED) { close(in_fd); return EXIT_INPUT_IO; }
+    if (read_all(in_fd, in_buf, in_sz) != 0) { close(in_fd); return EXIT_INPUT_IO; }
 
     uint64_t magic, seed, reserved;
     uint32_t ver, mode, A, T, H, x_ann, M, n_bdv;
@@ -348,30 +362,33 @@ int main(int argc, char **argv) {
 
     uint64_t expect_magic;
     memcpy(&expect_magic, "LCRTIN01", 8);
-    if (magic != expect_magic || ver != 1 || reserved != 0 || (mode != 0 && mode != 1)) {
-        close(out_fd); return EXIT_BAD_HEADER;
+    if (magic != expect_magic || ver != 1 || reserved != 0 || (mode != 0 && mode != 1 && mode != 99)) {
+        close(in_fd); return EXIT_BAD_HEADER;
     }
 
     uint8_t *out_buf = NULL;
     size_t out_sz = 0;
 
-    if (mode == 1) {
+    if (mode == 1 || mode == 99) {
         uint32_t N = A;
         if (N < 1 || N > 65536 || T || H || x_ann || M || n_bdv || in_sz != 64 + 24ULL * N) {
-            close(out_fd); return EXIT_BAD_DIMS;
+            close(in_fd); return EXIT_BAD_DIMS;
         }
+        if (check_finite_buf(&disc, 1)) { close(in_fd); return EXIT_BAD_DOMAIN; }
+        if (disc != 0.0) { close(in_fd); return EXIT_BAD_DIMS; }
+
         const double *ln_in = (const double *)(in_buf + 64);
         const double *exp_in = ln_in + N;
         const double *trig_in = exp_in + N;
         if (check_pos_finite_buf(ln_in, N) || check_finite_buf(exp_in, N) || check_finite_buf(trig_in, N)) {
-            close(out_fd); return EXIT_BAD_DOMAIN;
+            close(in_fd); return EXIT_BAD_DOMAIN;
         }
         for (uint32_t i = 0; i < N; ++i) {
-            if (fabs(trig_in[i]) > 1e7) { close(out_fd); return EXIT_BAD_DOMAIN; }
+            if (fabs(trig_in[i]) > 1e7) { close(in_fd); return EXIT_BAD_DOMAIN; }
         }
         out_sz = 64 + 32ULL * N;
         out_buf = mmap(NULL, out_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (out_buf == MAP_FAILED) { close(out_fd); return EXIT_OUTPUT_IO; }
+        if (out_buf == MAP_FAILED) { close(in_fd); return EXIT_OUTPUT_IO; }
         double *ln_out = (double *)(out_buf + 64);
         double *exp_out = ln_out + N;
         double *cos_out = exp_out + N;
@@ -383,11 +400,11 @@ int main(int argc, char **argv) {
             fast_cos_sin_s(trig_in[i], &cos_out[i], &sin_out[i]);
         }
         uint64_t t1 = read_cntvct();
-        if (check_finite_buf(ln_out, 4ULL * N)) { close(out_fd); return EXIT_NONFINITE_OUTPUT; }
+        if (check_finite_buf(ln_out, 4ULL * N)) { close(in_fd); return EXIT_NONFINITE_OUTPUT; }
         memcpy(out_buf + 0, "LCRTOUT1", 8);
         uint32_t z0 = 0, one = 1;
         uint64_t dt = t1 - t0, fq = read_cntfrq(), z64 = 0;
-        memcpy(out_buf + 8, &one, 4); memcpy(out_buf + 12, &one, 4);
+        memcpy(out_buf + 8, &one, 4); memcpy(out_buf + 12, &mode, 4);
         memcpy(out_buf + 16, &N, 4); memcpy(out_buf + 20, &z0, 4);
         memcpy(out_buf + 24, &z0, 4); memcpy(out_buf + 28, &z0, 4);
         memcpy(out_buf + 32, &dt, 8); memcpy(out_buf + 40, &fq, 8);
@@ -395,18 +412,18 @@ int main(int argc, char **argv) {
     } else {
         if (A < 2 || A > 128 || T < 3 || T > 256 || H < 1 || H > 80 || x_ann >= A - 1 ||
             M < 1 || M > 200000 || n_bdv < 1 || n_bdv > 500 || in_sz != 64 + 16ULL * A * T) {
-            close(out_fd); return EXIT_BAD_DIMS;
+            close(in_fd); return EXIT_BAD_DIMS;
         }
         const double *D = (const double *)(in_buf + 64);
         const double *E = D + (size_t)A * T;
         if (check_finite_buf(&disc, 1) || disc < 0.0 || disc > 0.50 ||
             check_pos_finite_buf(D, (size_t)A * T) || check_pos_finite_buf(E, (size_t)A * T)) {
-            close(out_fd); return EXIT_BAD_DOMAIN;
+            close(in_fd); return EXIT_BAD_DOMAIN;
         }
 
         size_t arena_sz = 2 * 1024 * 1024 + 40ULL * (M + 16);
         uint8_t *arena = mmap(NULL, arena_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (arena == MAP_FAILED) { close(out_fd); return EXIT_OUTPUT_IO; }
+        if (arena == MAP_FAILED) { close(in_fd); return EXIT_OUTPUT_IO; }
         /* Pre-touch every 16KB page before compute timer starts */
         for (size_t off = 0; off < arena_sz; off += 16384) arena[off] = 0;
 
@@ -476,9 +493,11 @@ int main(int argc, char **argv) {
             u_vec[x] = s; u2 += s * s;
         }
         double sigma1 = sqrt(u2);
+        if (!(sigma1 > 0.0)) { close(in_fd); return EXIT_NONFINITE_OUTPUT; }
         double svd_r2 = (frob2 > 0.0) ? (u2 / frob2) : 1.0;
         double Sb = 0.0;
         for (uint32_t x = 0; x < A; ++x) { u_vec[x] /= sigma1; Sb += u_vec[x]; }
+        if (!(fabs(Sb) > 0.0)) { close(in_fd); return EXIT_NONFINITE_OUTPUT; }
         if (Sb < 0.0) {
             Sb = -Sb;
             for (uint32_t x = 0; x < A; ++x) u_vec[x] = -u_vec[x];
@@ -575,6 +594,7 @@ int main(int argc, char **argv) {
                 if (st > 0.5) st = 0.5; if (st < -0.5) st = -0.5;
                 b_bdv[x] = bx + st; bsum += b_bdv[x];
             }
+            if (!(fabs(bsum) > 0.0)) { close(in_fd); return EXIT_NONFINITE_OUTPUT; }
             for (uint32_t x = 0; x < A; ++x) b_bdv[x] /= bsum;
             for (uint32_t t = 0; t < T; ++t) k_bdv[t] *= bsum;
         }
@@ -591,7 +611,7 @@ int main(int argc, char **argv) {
         for (uint32_t x = 0; x < A; ++x) { vpow[x] = vk; vk *= v_disc; }
         double base_a65_static = static_annuity_scalar(u_vec, A, x_ann, v_disc);
 
-        /* Stage 4: RWD + 8-path L1-streaming Monte Carlo */
+        /* Stage 4: RWD + 8-path L1-streaming Monte Carlo (matched telescoped survival!) */
         uint64_t t_mc0 = read_cntvct();
         double rwd_mu = (k_bdv[T - 1] - k_bdv[0]) / (double)(T - 1);
         double s2 = 0.0;
@@ -611,7 +631,7 @@ int main(int argc, char **argv) {
             uint64_t st[8];
             double mu_p[8], spare[8], kcur[8];
             for (uint32_t l = 0; l < 8; ++l) {
-                st[l] = seed ^ ((uint64_t)(m + l + 1) * 0x9E3779B97F4A7C15ULL);
+                st[l] = sm64_mix(seed ^ ((uint64_t)(m + l + 1) * 0x9E3779B97F4A7C15ULL));
                 double u1 = sm64_u(&st[l]), u2 = sm64_u(&st[l]);
                 double rad = sqrt(-2.0 * fast_ln_s(u1));
                 double c, s;
@@ -643,9 +663,9 @@ int main(int argc, char **argv) {
                     kpsq[h] += kcur[l] * kcur[l];
                 }
             }
-            /* Cohort */
+            /* Cohort: matched telescoped survival sum */
             double S[8], ecoh[8], a65[8];
-            for (uint32_t l = 0; l < 8; ++l) { S[l] = 1.0; ecoh[l] = 0.0; a65[l] = 0.0; }
+            for (uint32_t l = 0; l < 8; ++l) { S[l] = 1.0; ecoh[l] = 0.5; a65[l] = 0.0; }
             for (uint32_t k_step = 0; k_step < A - 1 - x_ann; ++k_step) {
                 uint32_t age = x_ann + k_step;
                 uint32_t hi = (k_step < H - 1) ? k_step : (H - 1);
@@ -654,7 +674,7 @@ int main(int argc, char **argv) {
                     double mc = fast_exp_s(ax + bx * k_chunk[hi][l]);
                     double pc = fast_exp_s(-mc);
                     double Sn = S[l] * pc;
-                    ecoh[l] += 0.5 * (S[l] + Sn);
+                    ecoh[l] += Sn;
                     a65[l] += vp * Sn;
                     S[l] = Sn;
                 }
@@ -666,28 +686,50 @@ int main(int argc, char **argv) {
                 for (uint32_t l = 0; l < act; ++l) {
                     double mt = fast_exp_s(ax + bx * k_chunk[hi][l]);
                     double pt = fast_exp_s(-mt);
-                    ecoh[l] += S[l] / mt;
+                    ecoh[l] = fma(-0.5, S[l], ecoh[l]) + S[l] / mt;
                     double vpt = v_disc * pt;
                     a65[l] += S[l] * (vp_next * pt) / (1.0 - vpt);
                     e65C_arr[m + l] = ecoh[l];
                     a65_arr[m + l] = a65[l];
                 }
             }
-            /* Period H */
-            double lp[8], T0[8], T65[8], l65[8];
-            for (uint32_t l = 0; l < 8; ++l) { lp[l] = 1.0; l65[l] = 1.0; T0[l] = 0.0; T65[l] = 0.0; }
-            for (uint32_t x = 0; x < A - 1; ++x) {
-                if (x == x_ann) { for (uint32_t l = 0; l < 8; ++l) l65[l] = lp[l]; }
+            /* Period H: matched peeled age-0 + branch-free telescoped survival */
+            double lp[8], Srun[8], T0at65[8], l65[8];
+            {
+                double a0 = a_bdv[0], b0 = b_bdv[0];
+                for (uint32_t l = 0; l < 8; ++l) {
+                    double m0 = fast_exp_s(a0 + b0 * kcur[l]);
+                    double l1 = fast_exp_s(-m0);
+                    lp[l] = l1;
+                    Srun[l] = fma(1.4, l1, 0.1);
+                }
+            }
+            if (x_ann == 0) {
+                for (uint32_t l = 0; l < 8; ++l) { l65[l] = 1.0; T0at65[l] = 0.0; }
+            }
+            for (uint32_t x = 1; x < x_ann; ++x) {
                 double ax = a_bdv[x], bx = b_bdv[x];
-                double asep = (x == 0) ? 0.1 : 0.5, a1 = 1.0 - asep;
                 for (uint32_t l = 0; l < 8; ++l) {
                     double mh = fast_exp_s(ax + bx * kcur[l]);
-                    double ph = fast_exp_s(-mh);
-                    double ln = lp[l] * ph;
-                    double Lx = lp[l] * asep + ln * a1;
-                    T0[l] += Lx;
-                    if (x >= x_ann) T65[l] += Lx;
+                    double ln = lp[l] * fast_exp_s(-mh);
                     lp[l] = ln;
+                    Srun[l] += ln;
+                }
+            }
+            if (x_ann > 0) {
+                for (uint32_t l = 0; l < 8; ++l) {
+                    l65[l] = lp[l];
+                    T0at65[l] = fma(-0.5, lp[l], Srun[l]);
+                }
+            }
+            uint32_t x_start = (x_ann > 1) ? x_ann : 1;
+            for (uint32_t x = x_start; x < A - 1; ++x) {
+                double ax = a_bdv[x], bx = b_bdv[x];
+                for (uint32_t l = 0; l < 8; ++l) {
+                    double mh = fast_exp_s(ax + bx * kcur[l]);
+                    double ln = lp[l] * fast_exp_s(-mh);
+                    lp[l] = ln;
+                    Srun[l] += ln;
                 }
             }
             {
@@ -695,8 +737,9 @@ int main(int argc, char **argv) {
                 for (uint32_t l = 0; l < act; ++l) {
                     double ml = fast_exp_s(ax + bx * kcur[l]);
                     double Ll = lp[l] / ml;
-                    e0H_arr[m + l] = T0[l] + Ll;
-                    e65H_arr[m + l] = (T65[l] + Ll) / l65[l];
+                    double e0v = fma(-0.5, lp[l], Srun[l]) + Ll;
+                    e0H_arr[m + l] = e0v;
+                    e65H_arr[m + l] = (e0v - T0at65[l]) / l65[l];
                     kH_arr[m + l] = kcur[l];
                 }
             }
@@ -739,7 +782,7 @@ int main(int argc, char **argv) {
         memcpy(dst, kpm, H * 8); dst += H;
         memcpy(dst, kpsq, H * 8); dst += H;
 
-        if (check_finite_buf(sc, (out_sz - 64) / 8)) { close(out_fd); return EXIT_NONFINITE_OUTPUT; }
+        if (check_finite_buf(sc, (out_sz - 64) / 8)) { close(in_fd); return EXIT_NONFINITE_OUTPUT; }
 
         uint32_t one = 1, z0 = 0;
         uint64_t dt = t1 - t0, fq = read_cntfrq(), dbdv = t_bdv1 - t_bdv0, dmc = t_mc1 - t_mc0;
@@ -751,6 +794,16 @@ int main(int argc, char **argv) {
         memcpy(out_buf + 48, &dbdv, 8); memcpy(out_buf + 56, &dmc, 8);
     }
 
+    /* Deferred output open (NO empty file on validation/compute error) + TOCTOU-free alias check */
+    int out_fd = open(argv[2], O_WRONLY | O_CREAT, 0644);
+    if (out_fd < 0) { close(in_fd); return EXIT_OUTPUT_IO; }
+    struct stat st_out;
+    if (fstat(out_fd, &st_out) != 0) { close(in_fd); close(out_fd); return EXIT_OUTPUT_IO; }
+    if (st_in.st_dev == st_out.st_dev && st_in.st_ino == st_out.st_ino) {
+        close(in_fd); close(out_fd);
+        return EXIT_ALIAS;
+    }
+    if (close(in_fd) != 0) { close(out_fd); return EXIT_INPUT_IO; }
     if (ftruncate(out_fd, 0) != 0) { close(out_fd); return EXIT_OUTPUT_IO; }
     if (write_all(out_fd, out_buf, out_sz) != 0) { close(out_fd); return EXIT_OUTPUT_IO; }
     if (close(out_fd) != 0) return EXIT_OUTPUT_IO;

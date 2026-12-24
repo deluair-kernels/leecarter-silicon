@@ -13,7 +13,6 @@ import time
 from typing import Any
 
 import numpy as np
-
 from src.wire import FullOutput
 
 
@@ -69,13 +68,57 @@ def _poisson_deviance(D: np.ndarray, E: np.ndarray, a: np.ndarray, b: np.ndarray
     return float(2.0 * np.sum(D * np.log(D / D_hat) - (D - D_hat)))
 
 
+def solvency2_art138_shock_annuity(
+    mx: np.ndarray,
+    x_ann: int,
+    discount_rate: float,
+    shock_factor: float = 0.80,
+) -> dict[str, float]:
+    """Deterministic EIOPA Solvency II Article 138 longevity stress comparator.
+
+    Applies a permanent 20% reduction to annual mortality probabilities q_x = 1 - exp(-m_x),
+    yielding shocked survival probabilities p_x' = 1 - shock_factor * (1 - exp(-m_x)),
+    and compares the resulting static immediate annuity a_{x_ann} against base a_{x_ann}.
+    """
+    A = len(mx)
+    v = 1.0 / (1.0 + discount_rate)
+    base_a = _static_annuity_from_mx(mx, x_ann, discount_rate)
+
+    S = 1.0
+    vk = 1.0
+    ann_shock = 0.0
+    for x in range(x_ann, A - 1):
+        p_base = math.exp(-float(mx[x]))
+        q_base = 1.0 - p_base
+        p_shock = 1.0 - shock_factor * q_base
+        S *= p_shock
+        vk *= v
+        ann_shock += vk * S
+    p_tail_base = math.exp(-float(mx[A - 1]))
+    p_tail_shock = 1.0 - shock_factor * (1.0 - p_tail_base)
+    vp = v * p_tail_shock
+    ann_shock += S * (vk * vp) / (1.0 - vp)
+    delta_abs = ann_shock - base_a
+    delta_pct = 100.0 * delta_abs / base_a
+    return {
+        "base_a65_static": float(base_a),
+        "shocked_a65_art138_minus20pct_q": float(ann_shock),
+        "delta_abs": float(delta_abs),
+        "delta_pct": float(delta_pct),
+    }
+
+
+def _splitmix64_mix(z: np.ndarray) -> np.ndarray:
+    """Bijective SplitMix64 (Stafford Mix13) finalizer on uint64 array."""
+    z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+    return z ^ (z >> np.uint64(31))
+
+
 def _splitmix64_block(state: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Vectorized SplitMix64 step on uint64 state array (returns next_state, u in (0, 1))."""
     s = (state + np.uint64(0x9E3779B97F4A7C15)) & np.uint64(0xFFFFFFFFFFFFFFFF)
-    z = s
-    z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
-    z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
-    z = z ^ (z >> np.uint64(31))
+    z = _splitmix64_mix(s)
     # Map top 53 bits to (0, 1) strictly open away from 0: ((z >> 11) + 0.5) * 2^-53
     u = ((z >> np.uint64(11)).astype(np.float64) + 0.5) * (2.0**-53)
     return s, u
@@ -127,8 +170,12 @@ def run_reference(
         v = w / nw
     u = Z @ v
     sigma1 = float(np.linalg.norm(u))
+    if not (sigma1 > 0.0):
+        raise ValueError("Zero-rank mortality panel (sigma1 == 0)")
     u = u / sigma1
     S_b = float(np.sum(u))
+    if not (abs(S_b) > 0.0):
+        raise ValueError("Degenerate SVD loading sum (S_b == 0)")
     if S_b < 0.0:
         u = -u
         v = -v
@@ -213,9 +260,10 @@ def run_reference(
     rwd_sigma = math.sqrt(max(0.0, rwd_var))
     rwd_se_mu = rwd_sigma / math.sqrt(T - 1)
 
-    # Deterministic per-path SplitMix64 seeding: path m gets state = seed ^ (m+1)*golden
+    # Deterministic per-path SplitMix64 seeding via bijective finalizer (zero overlap at seed=0)
     m_idx = np.arange(M, dtype=np.uint64) + np.uint64(1)
-    states = (np.uint64(seed) ^ (m_idx * np.uint64(0x9E3779B97F4A7C15))) & np.uint64(0xFFFFFFFFFFFFFFFF)
+    raw_key = (np.uint64(seed) ^ (m_idx * np.uint64(0x9E3779B97F4A7C15))) & np.uint64(0xFFFFFFFFFFFFFFFF)
+    states = _splitmix64_mix(raw_key)
 
     # Draw per-path drift uncertainty z_mu and first shock z_0 via Box-Muller
     states, u1 = _splitmix64_block(states)
@@ -303,8 +351,8 @@ def run_reference(
     a65_stats = _quantile_stats(a65)
     kH_stats = _quantile_stats(k_H)
 
-    scr_995_abs = a65_stats[4] - a65_stats[0]
-    scr_995_pct = 100.0 * scr_995_abs / a65_stats[0]
+    runoff_995_cap_abs = a65_stats[4] - a65_stats[0]
+    runoff_995_cap_pct = 100.0 * runoff_995_cap_abs / a65_stats[0]
     t_mc1 = time.perf_counter_ns()
     t1 = time.perf_counter_ns()
 
@@ -341,8 +389,8 @@ def run_reference(
         "a65_p50": a65_stats[2],
         "a65_p95": a65_stats[3],
         "a65_p995": a65_stats[4],
-        "scr_995_abs": scr_995_abs,
-        "scr_995_pct": scr_995_pct,
+        "runoff_995_cap_abs": runoff_995_cap_abs,
+        "runoff_995_cap_pct": runoff_995_cap_pct,
         "kappa_H_mean": kH_stats[0],
         "kappa_H_p05": kH_stats[1],
         "kappa_H_p50": kH_stats[2],

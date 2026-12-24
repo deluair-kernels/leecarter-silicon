@@ -7,8 +7,9 @@ empty otool -L, ad-hoc codesigned) implementing:
             + Brouhns-Denuit-Vermunt (2002) Poisson Bilinear MLE
             + Random-Walk-with-Drift (with drift parameter uncertainty)
             + 8-path L1-streaming NEON Monte Carlo longevity & life-annuity fan
-            + Solvency-II 99.5% Longevity Capital Requirement
+            + Run-Off 99.5% Longevity Capital Proxy
   - Mode 1: Direct Math Probe auditing _ln_2d, _exp_2d, and _cos_sin_2d in ULP
+  - Mode 99: Production Hot-Loop Math Probe auditing _ln_8d, _exp_8d_sub, and _cos_sin_8d
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ EXIT_BAD_DIMS = 21
 EXIT_BAD_DOMAIN = 22
 EXIT_NONFINITE_OUTPUT = 25
 
-# Exact 106-bit ln(2), 159-bit pi/2, and degree-11 minimax exp(r) coefficients (<= 1 ULP)
+# Exact 106-bit ln(2), 159-bit pi/2, and degree-11 minimax exp(r) coefficients (<= 2 ULP)
 LN2_HI = 0x3FE62E42FEFA39EF
 LN2_LO = 0x3C7ABC9E3B39803F
 INV_LN2 = struct.unpack("<Q", struct.pack("<d", 1.0 / math.log(2.0)))[0]
@@ -727,9 +728,7 @@ def build_const_pool() -> ConstPool:
         cp.add_u64_pair(f"exp_c{j}", hx)
     cp.add_u64_pair("bias_1023", 1023)
     cp.add_f64_pair("exp_lo", -746.0)
-    cp.add_f64_pair("exp_hi", 709.782712893384)
-    cp.add_f64_pair("exp_fast_lo", -709.0)
-    cp.add_f64_pair("exp_fast_hi", 709.0)
+    cp.add_f64_pair("exp_hi", 715.0)
 
     # _ln_2d constants
     cp.add_u64_pair("min_norm_bits", 0x0010000000000000)
@@ -780,33 +779,33 @@ def build_const_pool() -> ConstPool:
 
 
 def emit_pin_exp_consts(a: Asm, cp: ConstPool) -> None:
-    """Pin 16 constants permanently in v16..v31 for zero-reload 4-way Even-Odd Horner _exp_8d."""
+    """Pin 16 hot constants in v16..v31 (c10 and c11 load on entry to _exp_8d_sub)."""
     # v16=inv_ln2, v17=ln2_hi, v18=ln2_lo, v19=one, v20..v27=exp_c2..c9,
-    # v28=bias_1023, v29=exp_fast_lo (-709.0), v30=exp_fast_hi (+709.0), v31=half
+    # v28=bias_1023, v29=exp_lo (-746.0), v30=exp_hi (+715.0), v31=half (0.5)
     names = [
         "inv_ln2", "ln2_hi", "ln2_lo", "one",
         "exp_c2", "exp_c3", "exp_c4", "exp_c5",
         "exp_c6", "exp_c7", "exp_c8", "exp_c9",
-        "bias_1023", "exp_fast_lo", "exp_fast_hi", "half",
+        "bias_1023", "exp_lo", "exp_hi", "half",
     ]
     for idx, nm in enumerate(names):
         a.ldr_q(16 + idx, 28, cp.off(nm))
 
 
-def emit_exp_8d_fast(a: Asm, cp: ConstPool, *, skip_hi_clamp: bool = False) -> None:
-    """Blazing 4-way interleaved (8 FP64 paths!) Even-Odd Horner exp: v0..v3 -> v0..v3.
+def emit_exp_8d_body(a: Asm, cp: ConstPool) -> None:
+    """4-way interleaved (8 FP64 lanes) full-range split-k Even-Odd Horner exp: v0..v3 -> v0..v3.
 
-    Assumes v16..v30 are pinned via emit_pin_exp_consts(). Clamped to [-709, +709] so
-    k in [-1023, +1023] scales in a single (k + 1023) << 52 multiply.
-    When skip_hi_clamp=True (e.g. exp(-m) where m >= 0 so -m <= 0), skips the 4 fmin_2d ops.
-    Uses 128B L1D scratch at [SP, #0..127]. Clobbers v4..v15. ZERO calls!
+    Assumes v16..v30 are pinned via emit_pin_exp_consts(). Clamps to [-746.0, +715.0]:
+    - Preserves full IEEE-754 subnormal accuracy down to -745.13 (<= 2 ULP)
+    - Underflows x <= -746.0 cleanly to +0.0
+    - Overflows x > 709.782712893384 cleanly to +Inf (caught by 0x7FF guard -> exit 25)
+    Uses 128B L1D scratch at [SP, #0..127]. Clobbers v4..v15. Preserves v16..v31 and GPRs.
     """
-    # 1. Clamp v0..v3 to [-709.0, +709.0]
+    # 1. Clamp v0..v3 to [-746.0, +715.0]
     for i in range(4):
         a.fmax_2d(i, i, 29)
-    if not skip_hi_clamp:
-        for i in range(4):
-            a.fmin_2d(i, i, 30)
+    for i in range(4):
+        a.fmin_2d(i, i, 30)
 
     # 2. Range reduction: kf = rint(x * inv_ln2) in v4..v7
     for i in range(4):
@@ -818,13 +817,9 @@ def emit_exp_8d_fast(a: Asm, cp: ConstPool, *, skip_hi_clamp: bool = False) -> N
     for i in range(4):
         a.fmls_2d(i, 4 + i, 18)
 
-    # Precompute scale factor s = (k_int + 1023) << 52 right now and save to [SP, #0..63]!
+    # Save k_int (v4..v7) to [SP, #0..63] and r (v0..v3) to [SP, #64..127]
     for i in range(4):
         a.fcvtzs_2d(4 + i, 4 + i)
-    for i in range(4):
-        a.add_2d(4 + i, 4 + i, 28)
-    for i in range(4):
-        a.shl_2d_imm(4 + i, 4 + i, 52)
     a.stp_q(4, 5, SP, 0)
     a.stp_q(6, 7, SP, 32)
     a.stp_q(0, 1, SP, 64)
@@ -862,15 +857,32 @@ def emit_exp_8d_fast(a: Asm, cp: ConstPool, *, skip_hi_clamp: bool = False) -> N
         pe_bank = free_bank
         free_bank = new_free
 
-    # Reload r into free_bank, scale s into v4..v7, compute (pe + r * po) * s -> v0..v3!
+    # After 4 rounds: pe_bank == [0,1,2,3], po_bank == [8,9,10,11], free_bank == [12,13,14,15]
+    assert pe_bank == [0, 1, 2, 3]
     a.ldp_q(free_bank[0], free_bank[1], SP, 64)
     a.ldp_q(free_bank[2], free_bank[3], SP, 96)
+    for i in range(4):
+        a.fmla_2d(pe_bank[i], free_bank[i], po_bank[i])  # v0..v3 = poly
+
+    # Full-range split-k scaling: k1 = k >> 1, k2 = k - k1; (poly * 2^k1) * 2^k2 -> v0..v3
     a.ldp_q(4, 5, SP, 0)
     a.ldp_q(6, 7, SP, 32)
     for i in range(4):
-        a.fmla_2d(pe_bank[i], free_bank[i], po_bank[i])
+        a.sshr_2d_imm(8 + i, 4 + i, 1)    # k1 = k >> 1
     for i in range(4):
-        a.fmul_2d(i, pe_bank[i], 4 + i)
+        a.sub_2d(12 + i, 4 + i, 8 + i)    # k2 = k - k1
+    for i in range(4):
+        a.add_2d(8 + i, 8 + i, 28)        # k1 + 1023
+    for i in range(4):
+        a.add_2d(12 + i, 12 + i, 28)      # k2 + 1023
+    for i in range(4):
+        a.shl_2d_imm(8 + i, 8 + i, 52)    # s1 = 2^k1
+    for i in range(4):
+        a.shl_2d_imm(12 + i, 12 + i, 52)  # s2 = 2^k2
+    for i in range(4):
+        a.fmul_2d(i, i, 8 + i)
+    for i in range(4):
+        a.fmul_2d(i, i, 12 + i)
 
 
 def emit_subroutines(a: Asm, cp: ConstPool) -> None:
@@ -995,7 +1007,8 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
     a.ret()
 
     # ------------------------------------------------------------------
-    # _exp_2d(v0) -> v0  (2-wide NEON FP64, split-k, <= 1 ULP on [-745.13, +709.7827])
+    # _exp_2d(v0) -> v0  (2-wide NEON FP64, split-k, <= 2 ULP on [-745.13, +709.7827])
+    # Clamps [-746.0, +715.0]: preserves subnormals to -745.13; overflows >709.7827 to +Inf.
     # Clobbers v1..v7, preserves v8..v31 and all GPRs!
     # ------------------------------------------------------------------
     a.label("_exp_2d")
@@ -1042,7 +1055,7 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
     a.ret()
 
     # ------------------------------------------------------------------
-    # _ln_2d(v0) -> v0  (2-wide NEON FP64, branchless 2^54 subnormal-safe, <= 1 ULP)
+    # _ln_2d(v0) -> v0  (2-wide NEON FP64, branchless 2^54 subnormal-safe, <= 2 ULP)
     # Clobbers v1..v7, preserves v8..v31 and all GPRs!
     # ------------------------------------------------------------------
     a.label("_ln_2d")
@@ -1087,17 +1100,16 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
     a.fdiv_2d(0, 4, 5)   # v0 = u
     a.fmul_2d(2, 0, 0)   # v2 = u^2
 
-    # Horner: p = 1/19 -> 1/17 -> ... -> 1/3 -> 1.0
+    # Horner: p = 1/19 -> 1/17 -> ... -> 1/3; ln(m) = fma((2*u)*u^2, p, 2*u) (<= 2 ULP incl. near 1.0!)
     a.ldr_q(4, 28, cp.off("ln_r19"))
     for d in (17, 15, 13, 11, 9, 7, 5, 3):
         a.ldr_q(5, 28, cp.off(f"ln_r{d}"))
         a.fmla_2d(5, 2, 4)
         a.mov_16b(4, 5)
-    a.ldr_q(5, 28, cp.off("one"))
-    a.fmla_2d(5, 2, 4)   # v5 = 1 + u^2/3 + ...
     a.ldr_q(6, 28, cp.off("two"))
-    a.fmul_2d(0, 0, 6)   # 2u
-    a.fmul_2d(0, 0, 5)   # ln(m)
+    a.fmul_2d(0, 0, 6)   # v0 = 2*u
+    a.fmul_2d(2, 0, 2)   # v2 = 2*u * u^2
+    a.fmla_2d(0, 2, 4)   # v0 = ln(m) = 2*u + (2*u*u^2)*p
 
     # ln(x) = fma(e, ln2_hi, fma(e, ln2_lo, ln(m)))
     a.ldr_q(3, 28, cp.off("ln2_lo"))
@@ -1107,7 +1119,7 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
     a.ret()
 
     # ------------------------------------------------------------------
-    # _cos_sin_2d(v0) -> (v0=cos, v1=sin) (2-wide NEON FP64, 3-part Cody-Waite, 0 ULP!)
+    # _cos_sin_2d(v0) -> (v0=cos, v1=sin) (2-wide NEON FP64, 3-part Cody-Waite, <= 1 ULP)
     # Clobbers v2..v7, preserves v8..v31 and all GPRs!
     # ------------------------------------------------------------------
     a.label("_cos_sin_2d")
@@ -1218,14 +1230,14 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
     a.str_d_idx(2, 0, 4)
     a.fmov_dd(0, 1)  # pivot in d0
 
-    # Hoare partition: i = left, j = right
+    # Hoare partition: i = left, j = right (NaN-safe: b.pl exits on >= OR unordered NaN!)
     a.mov_reg(6, 3)
     a.mov_reg(7, 4)
     a.label("_qs_part")
     a.label("_qs_inc_i")
     a.ldr_d_idx(1, 0, 6)
     a.fcmp_d(1, 0)
-    a.b_cond("ge", "_qs_dec_j")
+    a.b_cond("pl", "_qs_dec_j")
     a.add_imm(6, 6, 1)
     a.b("_qs_inc_i")
     a.label("_qs_dec_j")
@@ -1331,86 +1343,70 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
     a.ret()
 
     # ------------------------------------------------------------------
-    # _boxmuller_8d(x0=states_ptr, x1=dst_cos_ptr, x2=dst_sin_ptr)
-    # Blazing 4-way interleaved (8 paths!) SplitMix64 + NEON _ln_8d + _cos_sin_8d!
-    # Preserves v16..v31 (exp constants remain permanently pinned!) and x19..x28!
-    # Uses 128B stack frame for rad[0..3] and q_int[0..3].
+    # _exp_8d_sub(v0..v3) -> v0..v3  (Production 4-way full-range split-k exp)
+    # Shared by Mode 0 Monte Carlo hot loops AND Mode 99 hot-loop ULP probe!
+    # Assumes v16..v31 pinned via emit_pin_exp_consts(). Preserves v16..v31 & GPRs.
     # ------------------------------------------------------------------
-    a.label("_boxmuller_8d")
-    a.sub_imm(SP, SP, 192)
-    a.stp_x(19, 20, SP, 128)
-    a.stp_x(21, 30, SP, 144)
-    a.mov_reg(19, 0)  # states_ptr
-    a.mov_reg(20, 1)  # dst_cos_ptr
-    a.mov_reg(21, 2)  # dst_sin_ptr
+    a.label("_exp_8d_sub")
+    a.sub_imm(SP, SP, 128)
+    emit_exp_8d_body(a, cp)
+    a.add_imm(SP, SP, 128)
+    a.ret()
 
-    # 1. Advance 8 SplitMix64 states (2 draws each) -> u1 in v0..v3, u2 in [SP, #64..127]
-    a.mov_imm64(10, 0x9E3779B97F4A7C15)
-    a.mov_imm64(11, 0xBF58476D1CE4E5B9)
-    a.mov_imm64(12, 0x94D049BB133111EB)
-    a.ldr_q(14, 28, cp.off("two_pow_neg53"))
-    for p in range(4):
-        # Load pair of states (x0, x1) for lanes (2p, 2p+1)
-        a.ldp_x(0, 1, 19, p * 16)
-        # Draw u1 for both lanes in parallel (dual independent integer chains!)
-        a.add_reg(0, 0, 10); a.add_reg(1, 1, 10)
-        a.mov_reg(2, 0); a.mov_reg(3, 1)
-        a.eor_reg(2, 2, 2, lsr=30); a.eor_reg(3, 3, 3, lsr=30)
-        a.mul(2, 2, 11); a.mul(3, 3, 11)
-        a.eor_reg(2, 2, 2, lsr=27); a.eor_reg(3, 3, 3, lsr=27)
-        a.mul(2, 2, 12); a.mul(3, 3, 12)
-        a.eor_reg(2, 2, 2, lsr=31); a.eor_reg(3, 3, 3, lsr=31)
-        a.lsr_imm(2, 2, 11); a.lsr_imm(3, 3, 11)
-        a.ins_d_gpr(p, 0, 2); a.ins_d_gpr(p, 1, 3)
-        a.ucvtf_2d(p, p); a.fadd_2d(p, p, 31); a.fmul_2d(p, p, 14)  # v31 == 0.5!
-        # Draw u2 for both lanes in parallel
-        a.add_reg(0, 0, 10); a.add_reg(1, 1, 10)
-        a.stp_x(0, 1, 19, p * 16)
-        a.mov_reg(2, 0); a.mov_reg(3, 1)
-        a.eor_reg(2, 2, 2, lsr=30); a.eor_reg(3, 3, 3, lsr=30)
-        a.mul(2, 2, 11); a.mul(3, 3, 11)
-        a.eor_reg(2, 2, 2, lsr=27); a.eor_reg(3, 3, 3, lsr=27)
-        a.mul(2, 2, 12); a.mul(3, 3, 12)
-        a.eor_reg(2, 2, 2, lsr=31); a.eor_reg(3, 3, 3, lsr=31)
-        a.lsr_imm(2, 2, 11); a.lsr_imm(3, 3, 11)
-        a.ins_d_gpr(4 + p, 0, 2); a.ins_d_gpr(4 + p, 1, 3)
-        a.ucvtf_2d(4 + p, 4 + p); a.fadd_2d(4 + p, 4 + p, 31); a.fmul_2d(4 + p, 4 + p, 14)
-    # Save u2 (v4..v7) to [SP, #64..127]
-    a.stp_q(4, 5, SP, 64); a.stp_q(6, 7, SP, 96)
+    # ------------------------------------------------------------------
+    # _ln_8d(v0..v3) -> v0..v3  (Production 4-way branchless 2^54 subnormal-safe ln, <= 2 ULP)
+    # Shared by _boxmuller_8d AND Mode 99 hot-loop ULP probe!
+    # Assumes v17=ln2_hi, v18=ln2_lo, v19=1.0, v28=1023, v31=0.5. Preserves v16..v31 & GPRs.
+    # ------------------------------------------------------------------
+    a.label("_ln_8d")
+    a.sub_imm(SP, SP, 64)
+    # 1. Branchless 2^54 subnormal scaling: is_sub = (min_norm > x)
+    a.ldr_q(12, 28, cp.off("min_norm_bits"))
+    a.ldr_q(13, 28, cp.off("two_pow_54"))
+    a.ldr_q(14, 28, cp.off("neg54_i64"))
+    for i in range(4):
+        a.fcmgt_2d(8 + i, 12, i)         # v8+i = mask if x < 2^-1022
+        a.fmul_2d(4 + i, i, 13)          # v4+i = x * 2^54
+        a.mov_16b(15, 8 + i)
+        a.bsl_16b(15, 4 + i, i)
+        a.mov_16b(i, 15)                 # v0..v3 = x_norm
+        a.and_16b(8 + i, 8 + i, 14)      # v8..v11 = e_adj (-54 or 0)
 
-    # 2. 4-way interleaved _ln_8d on u1 in v0..v3 (u1 in [2^-54, 1.0) is strictly normal!)
-    # Extract e into v4..v7, mantissa m in [1, 2) into v0..v3
+    # 2. Extract exponent e into v4..v7, mantissa m in [1, 2) into v0..v3
     a.ldr_q(12, 28, cp.off("mant_mask"))
     a.ldr_q(13, 28, cp.off("exp_zero_bits"))
     for i in range(4):
         a.ushr_2d_imm(4 + i, i, 52)
-        a.sub_2d(4 + i, 4 + i, 28)       # v28 == bias_1023!
+        a.sub_2d(4 + i, 4 + i, 28)       # v28 == bias_1023
+        a.add_2d(4 + i, 4 + i, 8 + i)    # + e_adj
         a.and_16b(i, i, 12)
         a.orr_16b(i, i, 13)
-    # If m > sqrt2: m *= 0.5, e += 1 (v31 == 0.5!)
+
+    # 3. If m > sqrt(2): m *= 0.5, e += 1 (v31 == 0.5)
     a.ldr_q(12, 28, cp.off("sqrt2"))
     a.ldr_q(13, 28, cp.off("one_i64"))
     for i in range(4):
-        a.fcmgt_2d(8 + i, i, 12)         # mask
-        a.fmul_2d(14, i, 31)             # m * 0.5
+        a.fcmgt_2d(8 + i, i, 12)
+        a.fmul_2d(14, i, 31)
         a.mov_16b(15, 8 + i)
         a.bsl_16b(15, 14, i)
-        a.mov_16b(i, 15)                 # m adjusted
+        a.mov_16b(i, 15)
         a.and_16b(8 + i, 8 + i, 13)
         a.add_2d(4 + i, 4 + i, 8 + i)
         a.scvtf_2d(4 + i, 4 + i)         # (double)e in v4..v7
-    # u = (m - 1) / (m + 1) in v0..v3, u^2 in v8..v11 (v19 == 1.0!)
+
+    # 4. u = (m - 1)/(m + 1) in v0..v3, u^2 in v8..v11
     for i in range(4):
         a.fsub_2d(12, i, 19)
         a.fadd_2d(13, i, 19)
         a.fdiv_2d(i, 12, 13)
-        a.fmul_2d(8 + i, i, i)           # u^2 in v8..v11
-    # 4-way interleaved Horner for ln(m): p in v12..v15, load each constant ONCE!
+        a.fmul_2d(8 + i, i, i)
+
+    # Save e to [SP, #0..63]; 4-way Horner p = 1/19 -> ... -> 1/3
+    a.stp_q(4, 5, SP, 0)
+    a.stp_q(6, 7, SP, 32)
     a.ldr_q(12, 28, cp.off("ln_r19"))
     a.mov_16b(13, 12); a.mov_16b(14, 12); a.mov_16b(15, 12)
-    # Note: to avoid clobbering, do tmp = c; tmp += u2 * p; p = tmp? Wait: we only have v12..v15 free!
-    # Save e (v4..v7) to [SP, #0..63] so v4..v7 is a 4-register ping-pong bank!
-    a.stp_q(4, 5, SP, 0); a.stp_q(6, 7, SP, 32)
     p_bank = [12, 13, 14, 15]
     t_bank = [4, 5, 6, 7]
     for d in (17, 15, 13, 11, 9, 7, 5, 3):
@@ -1420,36 +1416,31 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
         for i in range(4):
             a.fmla_2d(t_bank[i], 8 + i, p_bank[i])
         p_bank, t_bank = t_bank, p_bank
-    # Final step: 1.0 + u^2 * p (v19 == 1.0!)
+
+    # ln_m = fma((2*u)*u^2, p, 2*u) -> <= 2 ULP everywhere (incl. near 1.0!)
+    a.ldr_q(4, 28, cp.off("two"))
     for i in range(4):
-        a.mov_16b(t_bank[i], 19)
-    for i in range(4):
-        a.fmla_2d(t_bank[i], 8 + i, p_bank[i])
-    # ln_m = (2*u) * poly -> in v0..v3
-    a.ldr_q(8, 28, cp.off("two"))
-    for i in range(4):
-        a.fmul_2d(i, i, 8)
-    for i in range(4):
-        a.fmul_2d(i, i, t_bank[i])
-    # Reload e into v4..v7, ln(u1) = fma(e, ln2_hi, fma(e, ln2_lo, ln_m)) [v17=ln2_hi, v18=ln2_lo!]
-    a.ldp_q(4, 5, SP, 0); a.ldp_q(6, 7, SP, 32)
+        a.fmul_2d(i, i, 4)               # 2*u
+        a.fmul_2d(8 + i, i, 8 + i)       # 2*u * u^2
+        a.fmla_2d(i, 8 + i, p_bank[i])   # ln(m)
+
+    # Reload e into v4..v7; ln(x) = fma(e, ln2_hi, fma(e, ln2_lo, ln_m))
+    a.ldp_q(4, 5, SP, 0)
+    a.ldp_q(6, 7, SP, 32)
     for i in range(4):
         a.fmla_2d(i, 4 + i, 18)
     for i in range(4):
         a.fmla_2d(i, 4 + i, 17)
-    # rad = sqrt(-2.0 * ln(u1)) -> save rad[0..3] to [SP, #0..63]!
-    a.ldr_q(8, 28, cp.off("neg_two"))
-    for i in range(4):
-        a.fmul_2d(i, i, 8)
-    for i in range(4):
-        a.fsqrt_2d(i, i)
-    a.stp_q(0, 1, SP, 0); a.stp_q(2, 3, SP, 32)
+    a.add_imm(SP, SP, 64)
+    a.ret()
 
-    # 3. 4-way interleaved _cos_sin_8d on x = 2*pi*u2 (reload u2 from [SP, #64..127])
-    a.ldp_q(0, 1, SP, 64); a.ldp_q(2, 3, SP, 96)
-    a.ldr_q(8, 28, cp.off("two_pi"))
-    for i in range(4):
-        a.fmul_2d(i, i, 8)
+    # ------------------------------------------------------------------
+    # _cos_sin_8d(v0..v3) -> (cos in v8..v11, sin in v0..v3)
+    # Shared by _boxmuller_8d AND Mode 99 hot-loop ULP probe!
+    # Assumes v19 == 1.0. Uses 128B stack. Preserves v16..v31 & GPRs.
+    # ------------------------------------------------------------------
+    a.label("_cos_sin_8d")
+    a.sub_imm(SP, SP, 128)
     a.ldr_q(8, 28, cp.off("inv_pi2"))
     a.ldr_q(9, 28, cp.off("pi2_hi"))
     a.ldr_q(10, 28, cp.off("pi2_mid"))
@@ -1463,17 +1454,16 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
     for i in range(4):
         a.fmls_2d(i, 4 + i, 10)
     for i in range(4):
-        a.fmls_2d(i, 4 + i, 11)   # v0..v3 = r
+        a.fmls_2d(i, 4 + i, 11)          # v0..v3 = r
     for i in range(4):
-        a.fcvtzs_2d(4 + i, 4 + i)  # v4..v7 = q_int
-    a.stp_q(4, 5, SP, 64); a.stp_q(6, 7, SP, 96)  # save q_int
+        a.fcvtzs_2d(4 + i, 4 + i)        # v4..v7 = q_int
+    a.stp_q(4, 5, SP, 0)
+    a.stp_q(6, 7, SP, 32)                # save q_int
 
-    # r^2 in v4..v7; evaluate sin_r (into [SP,#160]?) -> wait: evaluate sin_r, save to dst_sin_ptr!
-    # GENIUS: we already have dst_sin_ptr (x21) and dst_cos_ptr (x20) as 64B scratch buffers!
     for i in range(4):
-        a.fmul_2d(4 + i, i, i)     # v4..v7 = r^2
+        a.fmul_2d(4 + i, i, i)           # v4..v7 = r^2
 
-    # 4-way sin_r: p in v8..v11, ping-pong v12..v15
+    # 4-way sin_r -> v0..v3
     a.ldr_q(8, 28, cp.off("sin_c17"))
     a.mov_16b(9, 8); a.mov_16b(10, 8); a.mov_16b(11, 8)
     sb = [8, 9, 10, 11]; tb = [12, 13, 14, 15]
@@ -1484,14 +1474,12 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
         for i in range(4):
             a.fmla_2d(tb[i], 4 + i, sb[i])
         sb, tb = tb, sb
-    # sin_r = r + (r*r^2) * sb -> store temporarily in [x21]!
     for i in range(4):
-        a.fmul_2d(tb[i], i, 4 + i)   # r^3
+        a.fmul_2d(tb[i], i, 4 + i)       # r^3
     for i in range(4):
-        a.fmla_2d(i, tb[i], sb[i])   # v0..v3 = sin_r!
-    a.stp_q(0, 1, 21, 0); a.stp_q(2, 3, 21, 32)
+        a.fmla_2d(i, tb[i], sb[i])       # v0..v3 = sin_r
 
-    # 4-way cos_r: p in v8..v11, ping-pong v12..v15 (v4..v7 STILL holds r^2!)
+    # 4-way cos_r -> v8..v11 (v0..v3 untouched, v4..v7 still holds r^2)
     a.ldr_q(8, 28, cp.off("cos_c16"))
     a.mov_16b(9, 8); a.mov_16b(10, 8); a.mov_16b(11, 8)
     cb = [8, 9, 10, 11]; tb = [12, 13, 14, 15]
@@ -1503,45 +1491,99 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
             a.fmla_2d(tb[i], 4 + i, cb[i])
         cb, tb = tb, cb
     for i in range(4):
-        a.mov_16b(tb[i], 19)         # v19 == 1.0!
+        a.mov_16b(tb[i], 19)             # v19 == 1.0
     for i in range(4):
-        a.fmla_2d(tb[i], 4 + i, cb[i])  # tb = cos_r!
+        a.fmla_2d(tb[i], 4 + i, cb[i])   # tb = cos_r
     if tb[0] != 8:
         for i in range(4):
-            a.mov_16b(8 + i, tb[i])  # v8..v11 = cos_r
+            a.mov_16b(8 + i, tb[i])      # v8..v11 = cos_r
 
-    # Quadrant reconstruction across all 4 vectors!
-    # v0..v3 = sin_r (still in v0..v3? YES! We didn't touch v0..v3 during cos_r!), v8..v11 = cos_r, v4..v7 = q_int!
-    a.ldp_q(4, 5, SP, 64); a.ldp_q(6, 7, SP, 96)
+    # Quadrant reconstruction: v0..v3 = sin_r, v8..v11 = cos_r, v4..v7 = q_int
+    a.ldp_q(4, 5, SP, 0)
+    a.ldp_q(6, 7, SP, 32)
     a.ldr_q(12, 28, cp.off("bit0_i64"))
     a.ldr_q(13, 28, cp.off("bit1_i64"))
     a.ldr_q(14, 28, cp.off("sign_bit"))
     for i in range(4):
-        a.cmtst_2d(15, 4 + i, 12)     # swap mask (q & 1)
-        # cos_raw -> v8+i, sin_raw -> v0+i (use [x20] / v15? Need 1 temp -> save sin_r already at [x21]!)
-        a.mov_16b(15, 15)             # swap mask in v15
-        # Reload? No: cos_raw = bsl(swap, sin_r, cos_r); sin_raw = bsl(swap, cos_r, sin_r)
-        # Do cos_raw into v15:
-        a.bsl_16b(15, i, 8 + i)       # v15 = cos_raw
-        # Recompute swap into tmp? Actually load sin_r from v0+i, compute sin_raw:
-        # Even simpler: v0+i = sin_r, v8+i = cos_r; swap mask into v0+i? No, we need sin_r!
-        # Reload sin_r from [x21 + i*16] after? No, just recompute cmtst_2d (1 cycle) into v0+i? No, v0+i IS sin_r!
-        # Use [SP, #64+i*16] already holds q_int, so v4+i is free after sign flips — Wait: save cos_raw to [x20 + i*16]!
-        a.str_q(15, 20, i * 16)
-        a.cmtst_2d(15, 4 + i, 12)
-        a.bsl_16b(15, 8 + i, i)       # v15 = sin_raw
+        a.cmtst_2d(15, 4 + i, 12)        # swap mask (q & 1)
+        a.str_q(15, SP, 64)              # save swap mask (reuse 16B slot at [SP, #64])
+        a.bsl_16b(15, i, 8 + i)          # v15 = cos_raw
+        a.str_q(15, SP, 80)              # save cos_raw
+        a.ldr_q(15, SP, 64)              # reload swap mask
+        a.bsl_16b(15, 8 + i, i)          # v15 = sin_raw
         # sin sign flip if (q & 2) != 0
         a.cmtst_2d(8 + i, 4 + i, 13)
         a.and_16b(8 + i, 8 + i, 14)
-        a.eor_16b(i, 15, 8 + i)       # v0+i = sin_out!
+        a.eor_16b(i, 15, 8 + i)          # v0+i = sin_out
         # cos sign flip if ((q + 1) & 2) != 0
         a.add_2d(4 + i, 4 + i, 12)
         a.cmtst_2d(15, 4 + i, 13)
         a.and_16b(15, 15, 14)
-        a.ldr_q(8 + i, 20, i * 16)
-        a.eor_16b(8 + i, 8 + i, 15)   # v8+i = cos_out!
+        a.ldr_q(8 + i, SP, 80)
+        a.eor_16b(8 + i, 8 + i, 15)      # v8+i = cos_out
+    a.add_imm(SP, SP, 128)
+    a.ret()
 
-    # Multiply by rad[0..3] from [SP, #0..63] and store final z_cos -> [x20], z_sin -> [x21]!
+    # ------------------------------------------------------------------
+    # _boxmuller_8d(x0=states_ptr, x1=dst_cos_ptr, x2=dst_sin_ptr)
+    # 4-way interleaved (8 paths!) SplitMix64 + shared _ln_8d + shared _cos_sin_8d!
+    # Preserves v16..v31 and x19..x28!
+    # ------------------------------------------------------------------
+    a.label("_boxmuller_8d")
+    a.sub_imm(SP, SP, 160)
+    a.stp_x(19, 20, SP, 128)
+    a.stp_x(21, 30, SP, 144)
+    a.mov_reg(19, 0)  # states_ptr
+    a.mov_reg(20, 1)  # dst_cos_ptr
+    a.mov_reg(21, 2)  # dst_sin_ptr
+
+    # 1. Advance 8 SplitMix64 states (2 draws each) -> u1 in v0..v3, u2 in [SP, #64..127]
+    a.mov_imm64(10, 0x9E3779B97F4A7C15)
+    a.mov_imm64(11, 0xBF58476D1CE4E5B9)
+    a.mov_imm64(12, 0x94D049BB133111EB)
+    a.ldr_q(14, 28, cp.off("two_pow_neg53"))
+    for p in range(4):
+        a.ldp_x(0, 1, 19, p * 16)
+        a.add_reg(0, 0, 10); a.add_reg(1, 1, 10)
+        a.mov_reg(2, 0); a.mov_reg(3, 1)
+        a.eor_reg(2, 2, 2, lsr=30); a.eor_reg(3, 3, 3, lsr=30)
+        a.mul(2, 2, 11); a.mul(3, 3, 11)
+        a.eor_reg(2, 2, 2, lsr=27); a.eor_reg(3, 3, 3, lsr=27)
+        a.mul(2, 2, 12); a.mul(3, 3, 12)
+        a.eor_reg(2, 2, 2, lsr=31); a.eor_reg(3, 3, 3, lsr=31)
+        a.lsr_imm(2, 2, 11); a.lsr_imm(3, 3, 11)
+        a.ins_d_gpr(p, 0, 2); a.ins_d_gpr(p, 1, 3)
+        a.ucvtf_2d(p, p); a.fadd_2d(p, p, 31); a.fmul_2d(p, p, 14)
+        a.add_reg(0, 0, 10); a.add_reg(1, 1, 10)
+        a.stp_x(0, 1, 19, p * 16)
+        a.mov_reg(2, 0); a.mov_reg(3, 1)
+        a.eor_reg(2, 2, 2, lsr=30); a.eor_reg(3, 3, 3, lsr=30)
+        a.mul(2, 2, 11); a.mul(3, 3, 11)
+        a.eor_reg(2, 2, 2, lsr=27); a.eor_reg(3, 3, 3, lsr=27)
+        a.mul(2, 2, 12); a.mul(3, 3, 12)
+        a.eor_reg(2, 2, 2, lsr=31); a.eor_reg(3, 3, 3, lsr=31)
+        a.lsr_imm(2, 2, 11); a.lsr_imm(3, 3, 11)
+        a.ins_d_gpr(4 + p, 0, 2); a.ins_d_gpr(4 + p, 1, 3)
+        a.ucvtf_2d(4 + p, 4 + p); a.fadd_2d(4 + p, 4 + p, 31); a.fmul_2d(4 + p, 4 + p, 14)
+    a.stp_q(4, 5, SP, 64); a.stp_q(6, 7, SP, 96)
+
+    # 2. rad = sqrt(-2.0 * _ln_8d(u1)) -> save rad[0..3] to [SP, #0..63]
+    a.bl("_ln_8d")
+    a.ldr_q(8, 28, cp.off("neg_two"))
+    for i in range(4):
+        a.fmul_2d(i, i, 8)
+    for i in range(4):
+        a.fsqrt_2d(i, i)
+    a.stp_q(0, 1, SP, 0); a.stp_q(2, 3, SP, 32)
+
+    # 3. _cos_sin_8d(2*pi*u2) -> cos in v8..v11, sin in v0..v3
+    a.ldp_q(0, 1, SP, 64); a.ldp_q(2, 3, SP, 96)
+    a.ldr_q(8, 28, cp.off("two_pi"))
+    for i in range(4):
+        a.fmul_2d(i, i, 8)
+    a.bl("_cos_sin_8d")
+
+    # 4. Multiply by rad[0..3] and store z_cos -> [x20], z_sin -> [x21]
     a.ldp_q(4, 5, SP, 0); a.ldp_q(6, 7, SP, 32)
     for i in range(4):
         a.fmul_2d(8 + i, 8 + i, 4 + i)
@@ -1551,7 +1593,7 @@ def emit_subroutines(a: Asm, cp: ConstPool) -> None:
 
     a.ldp_x(21, 30, SP, 144)
     a.ldp_x(19, 20, SP, 128)
-    a.add_imm(SP, SP, 192)
+    a.add_imm(SP, SP, 160)
     a.ret()
 
     # ------------------------------------------------------------------
@@ -1872,6 +1914,8 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     S_DEV_LC2 = 1760
     S_DEV_BDV = 1768
     S_MAX_DMERR = 1776
+    S_OUT_PATH = 1784
+    S_MODE = 1792
 
     B_KCHUNK = 2048  # 80 * 64 = 5120 bytes -> ends at 7168 < 8192!
 
@@ -1889,8 +1933,9 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.label("_argc_ok")
     a.ldr_x(19, 1, 8)   # argv[1] = in_path
     a.ldr_x(20, 1, 16)  # argv[2] = out_path
+    a.str_x(20, SP, S_OUT_PATH)
 
-    # 2. Open input (O_RDONLY) + fstat64 (Rule #1 + #2)
+    # 2. Open input (O_RDONLY) + fstat64 (Rule #1 + #2). Keep in_fd open until alias check!
     a.mov_reg(0, 19)
     a.movz(1, O_RDONLY)
     a.movz(2, 0)
@@ -1908,42 +1953,8 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     exit_code(EXIT_INPUT_IO)
 
     a.label("_in_stat_ok")
-    # 3. Open output (O_WRONLY | O_CREAT, NO O_TRUNC!) + fstat64 (TOCTOU-free Aliasing Guard!)
-    a.mov_reg(0, 20)
-    a.movz(1, O_WRONLY_CREAT)
-    a.movz(2, 0o644)
-    a.movz(16, SYS_OPEN)
-    a.svc()
-    a.b_cond("cc", "_out_open_ok")
-    exit_code(EXIT_OUTPUT_IO)
-
-    a.label("_out_open_ok")
-    a.str_x(0, SP, S_OUT_FD)
-    a.add_imm(1, SP, ST_OUT_OFF)
-    a.movz(16, SYS_FSTAT64)
-    a.svc()
-    a.b_cond("cc", "_out_stat_ok")
-    exit_code(EXIT_OUTPUT_IO)
-
-    a.label("_out_stat_ok")
-    # Compare (st_dev [off 0, 4B], st_ino [off 8, 8B]) BEFORE any truncation!
-    a.ldr_w(2, SP, ST_IN_OFF + 0)
-    a.ldr_w(3, SP, ST_OUT_OFF + 0)
-    a.cmp_reg(2, 3, is64=False)
-    a.b_cond("ne", "_no_alias")
-    a.ldr_x(2, SP, ST_IN_OFF + 8)
-    a.ldr_x(3, SP, ST_OUT_OFF + 8)
-    a.cmp_reg(2, 3)
-    a.b_cond("ne", "_no_alias")
-    # Alias detected! Close both without truncating and exit 12!
-    a.ldr_x(0, SP, S_IN_FD)
-    a.movz(16, SYS_CLOSE); a.svc()
-    a.ldr_x(0, SP, S_OUT_FD)
-    a.movz(16, SYS_CLOSE); a.svc()
-    exit_code(EXIT_ALIAS)
-
-    a.label("_no_alias")
-    # 4. Private Input Copy: validate st_in.st_size in [64, 64MB], mmap MAP_PRIVATE|MAP_ANON, read() loop
+    # 3. Private Input Copy: validate st_in.st_size in [64, 64MB], mmap MAP_PRIVATE|MAP_ANON, read() loop
+    # Note: output file is NOT opened/created until _write_and_exit (after all validation & finiteness checks!)
     a.ldr_x(21, SP, ST_IN_OFF + 96)  # st_size
     a.cmp_imm(21, 64)
     a.b_cond("ge", "_sz_ge64")
@@ -1978,11 +1989,9 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     exit_code(EXIT_INPUT_IO)
 
     a.label("_in_read_ok")
-    # Close input fd right away (we operate strictly on private MAP_PRIVATE copy!)
-    a.ldr_x(0, SP, S_IN_FD)
-    a.movz(16, SYS_CLOSE); a.svc()
+    # Keep in_fd open (pins st_in inode for TOCTOU-free alias check in _write_and_exit; close checked there!)
 
-    # 5. Validate Header: magic == "LCRTIN01", version == 1, reserved == 0
+    # 4. Validate Header: magic == "LCRTIN01", version == 1, reserved == 0, mode in (0, 1, 99)
     a.ldr_x(0, 22, 0)
     a.mov_imm64(1, struct.unpack("<Q", b"LCRTIN01")[0])
     a.cmp_reg(0, 1)
@@ -2000,13 +2009,16 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.label("_res_ok")
 
     a.ldr_w(0, 22, 12)  # mode
+    a.str_x(0, SP, S_MODE)
     a.cbz(0, "_mode_full")
     a.cmp_imm(0, 1, is64=False)
+    a.b_cond("eq", "_mode_probe")
+    a.cmp_imm(0, 99, is64=False)
     a.b_cond("eq", "_mode_probe")
     exit_code(EXIT_BAD_HEADER)
 
     # ==================================================================
-    # MODE 1: DIRECT MATH PROBE (_ln_2d, _exp_2d, _cos_sin_2d)
+    # MODE 1 & MODE 99: DIRECT MATH PROBE (2D & PRODUCTION 8D HOT KERNELS)
     # ==================================================================
     a.label("_mode_probe")
     a.ldr_w(19, 22, 16)  # N
@@ -2019,7 +2031,7 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.b_cond("ls", "_mp_n_ok")
     exit_code(EXIT_BAD_DIMS)
     a.label("_mp_n_ok")
-    # Unused header fields must be 0 in probe mode
+    # Unused integer header fields must be 0 in probe modes
     a.ldr_w(0, 22, 20); a.cbnz(0, "_mp_bad_dim")
     a.ldr_w(0, 22, 24); a.cbnz(0, "_mp_bad_dim")
     a.ldr_w(0, 22, 28); a.cbnz(0, "_mp_bad_dim")
@@ -2035,6 +2047,15 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     exit_code(EXIT_BAD_DIMS)
 
     a.label("_mp_sz_ok")
+    # Validate probe discount field (offset 40): reject NaN/Inf (exit 22) and non-zero finite (exit 21)!
+    a.add_imm(0, 22, 40); a.movz(1, 1); a.bl("_check_finite_buf")
+    a.cbz(0, "_mp_disc_fin")
+    exit_code(EXIT_BAD_DOMAIN)
+    a.label("_mp_disc_fin")
+    a.ldr_d(0, 22, 40)
+    a.fcmp_d_zero(0)
+    a.b_cond("ne", "_mp_bad_dim")
+
     # Check domain: ln_in[N] > 0 finite, exp_in[N] finite, trig_in[N] finite & |x| <= 1e7
     a.add_imm(23, 22, 64)            # ln_in
     a.add_reg(24, 23, 19, lsl=3)     # exp_in
@@ -2088,6 +2109,11 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.add_reg(12, 11, 19, lsl=3)
 
     a.mrs_cntvct(13)  # t0
+    a.ldr_x(0, SP, S_MODE)
+    a.cmp_imm(0, 99)
+    a.b_cond("eq", "_mp_hot99")
+
+    # Mode 1: 2-wide NEON _ln_2d / _exp_2d / _cos_sin_2d
     a.movz(14, 0)
     a.label("_mp_loop")
     a.cmp_reg(14, 19)
@@ -2095,7 +2121,6 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.add_imm(15, 14, 1)
     a.cmp_reg(15, 19)
     a.b_cond("hs", "_mp_one")
-    # Pair of elements (2D NEON!)
     a.add_reg(0, 23, 14, lsl=3); a.ldr_q(0, 0, 0); a.bl("_ln_2d")
     a.add_reg(1, 9, 14, lsl=3); a.str_q(0, 1, 0)
     a.add_reg(0, 24, 14, lsl=3); a.ldr_q(0, 0, 0); a.bl("_exp_2d")
@@ -2111,6 +2136,94 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.ldr_d_idx(0, 24, 14); a.dup_2d_elem(0, 0, 0); a.bl("_exp_2d"); a.str_d_idx(0, 10, 14)
     a.ldr_d_idx(0, 25, 14); a.dup_2d_elem(0, 0, 0); a.bl("_cos_sin_2d")
     a.str_d_idx(0, 11, 14); a.str_d_idx(1, 12, 14)
+    a.b("_mp_done")
+
+    # Mode 99: Production 4-way (8-wide) hot-loop _ln_8d / _exp_8d_sub / _cos_sin_8d
+    a.label("_mp_hot99")
+    emit_pin_exp_consts(a, cp)
+    a.movz(14, 0)
+    a.label("_mp99_loop")
+    a.cmp_reg(14, 19)
+    a.b_cond("hs", "_mp_done")
+    a.add_imm(15, 14, 8)
+    a.cmp_reg(15, 19)
+    a.b_cond("hi", "_mp99_tail")
+    # Full 8-element block directly via production _ln_8d, _exp_8d_sub, _cos_sin_8d
+    a.add_reg(0, 23, 14, lsl=3); a.ldp_q(0, 1, 0, 0); a.ldp_q(2, 3, 0, 32)
+    a.bl("_ln_8d")
+    a.add_reg(1, 9, 14, lsl=3); a.stp_q(0, 1, 1, 0); a.stp_q(2, 3, 1, 32)
+    a.add_reg(0, 24, 14, lsl=3); a.ldp_q(0, 1, 0, 0); a.ldp_q(2, 3, 0, 32)
+    a.bl("_exp_8d_sub")
+    a.add_reg(1, 10, 14, lsl=3); a.stp_q(0, 1, 1, 0); a.stp_q(2, 3, 1, 32)
+    a.add_reg(0, 25, 14, lsl=3); a.ldp_q(0, 1, 0, 0); a.ldp_q(2, 3, 0, 32)
+    a.bl("_cos_sin_8d")
+    a.add_reg(2, 11, 14, lsl=3); a.stp_q(8, 9, 2, 0); a.stp_q(10, 11, 2, 32)
+    a.add_reg(3, 12, 14, lsl=3); a.stp_q(0, 1, 3, 0); a.stp_q(2, 3, 3, 32)
+    a.add_imm(14, 14, 8)
+    a.b("_mp99_loop")
+
+    # Partial tail (< 8 elements): pad scratch [SP + B_EPS] with safe values (1.0 for ln, 0.0 for exp/trig)
+    a.label("_mp99_tail")
+    a.sub_reg(15, 19, 14)  # rem in [1..7]
+    a.add_imm(4, SP, B_EPS)
+    a.add_imm(5, SP, B_ACC1)
+    # 1) ln_8d tail (pad with 1.0 == v19)
+    a.stp_q(19, 19, SP, B_EPS); a.stp_q(19, 19, SP, B_EPS + 32)
+    a.movz(6, 0)
+    a.label("_mp99_t_ln_in")
+    a.cmp_reg(6, 15); a.b_cond("hs", "_mp99_t_ln_run")
+    a.add_reg(7, 14, 6); a.ldr_d_idx(0, 23, 7); a.str_d_idx(0, 4, 6)
+    a.add_imm(6, 6, 1); a.b("_mp99_t_ln_in")
+    a.label("_mp99_t_ln_run")
+    a.ldp_q(0, 1, SP, B_EPS); a.ldp_q(2, 3, SP, B_EPS + 32)
+    a.bl("_ln_8d")
+    a.stp_q(0, 1, SP, B_EPS); a.stp_q(2, 3, SP, B_EPS + 32)
+    a.movz(6, 0)
+    a.label("_mp99_t_ln_out")
+    a.cmp_reg(6, 15); a.b_cond("hs", "_mp99_t_exp_pad")
+    a.add_reg(7, 14, 6); a.ldr_d_idx(0, 4, 6); a.str_d_idx(0, 9, 7)
+    a.add_imm(6, 6, 1); a.b("_mp99_t_ln_out")
+
+    # 2) exp_8d_sub tail (pad with 0.0)
+    a.label("_mp99_t_exp_pad")
+    a.dup_2d_gpr(0, XZR)
+    a.stp_q(0, 0, SP, B_EPS); a.stp_q(0, 0, SP, B_EPS + 32)
+    a.movz(6, 0)
+    a.label("_mp99_t_exp_in")
+    a.cmp_reg(6, 15); a.b_cond("hs", "_mp99_t_exp_run")
+    a.add_reg(7, 14, 6); a.ldr_d_idx(0, 24, 7); a.str_d_idx(0, 4, 6)
+    a.add_imm(6, 6, 1); a.b("_mp99_t_exp_in")
+    a.label("_mp99_t_exp_run")
+    a.ldp_q(0, 1, SP, B_EPS); a.ldp_q(2, 3, SP, B_EPS + 32)
+    a.bl("_exp_8d_sub")
+    a.stp_q(0, 1, SP, B_EPS); a.stp_q(2, 3, SP, B_EPS + 32)
+    a.movz(6, 0)
+    a.label("_mp99_t_exp_out")
+    a.cmp_reg(6, 15); a.b_cond("hs", "_mp99_t_tr_pad")
+    a.add_reg(7, 14, 6); a.ldr_d_idx(0, 4, 6); a.str_d_idx(0, 10, 7)
+    a.add_imm(6, 6, 1); a.b("_mp99_t_exp_out")
+
+    # 3) cos_sin_8d tail (pad with 0.0)
+    a.label("_mp99_t_tr_pad")
+    a.dup_2d_gpr(0, XZR)
+    a.stp_q(0, 0, SP, B_EPS); a.stp_q(0, 0, SP, B_EPS + 32)
+    a.movz(6, 0)
+    a.label("_mp99_t_tr_in")
+    a.cmp_reg(6, 15); a.b_cond("hs", "_mp99_t_tr_run")
+    a.add_reg(7, 14, 6); a.ldr_d_idx(0, 25, 7); a.str_d_idx(0, 4, 6)
+    a.add_imm(6, 6, 1); a.b("_mp99_t_tr_in")
+    a.label("_mp99_t_tr_run")
+    a.ldp_q(0, 1, SP, B_EPS); a.ldp_q(2, 3, SP, B_EPS + 32)
+    a.bl("_cos_sin_8d")
+    a.stp_q(8, 9, SP, B_ACC1); a.stp_q(10, 11, SP, B_ACC1 + 32)
+    a.stp_q(0, 1, SP, B_EPS); a.stp_q(2, 3, SP, B_EPS + 32)
+    a.movz(6, 0)
+    a.label("_mp99_t_tr_out")
+    a.cmp_reg(6, 15); a.b_cond("hs", "_mp_done")
+    a.add_reg(7, 14, 6)
+    a.ldr_d_idx(0, 5, 6); a.str_d_idx(0, 11, 7)
+    a.ldr_d_idx(0, 4, 6); a.str_d_idx(0, 12, 7)
+    a.add_imm(6, 6, 1); a.b("_mp99_t_tr_out")
 
     a.label("_mp_done")
     a.mrs_cntvct(14)  # t1
@@ -2128,7 +2241,7 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     # Fill 64B output header
     a.mov_imm64(0, struct.unpack("<Q", b"LCRTOUT1")[0]); a.str_x(0, 27, 0)
     a.movz(0, 1); a.str_w(0, 27, 8)    # version
-    a.movz(0, 1); a.str_w(0, 27, 12)   # mode=1
+    a.ldr_x(0, SP, S_MODE); a.str_w(0, 27, 12)   # mode=1 or 99
     a.str_w(19, 27, 16)                # A=N
     a.str_w(WZR, 27, 20); a.str_w(WZR, 27, 24); a.str_w(WZR, 27, 28)
     a.str_x(14, 27, 32)                # ticks_total
@@ -2486,6 +2599,11 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
 
     a.label("_s1_u_norm")
     a.fsqrt_d(10, 8)  # d10 = sigma1
+    # Reject zero-rank (time-invariant) mortality panel early with deterministic EXIT_NONFINITE_OUTPUT (25)!
+    a.fcmp_d_zero(10)
+    a.b_cond("gt", "_s1_sig_ok")
+    exit_code(EXIT_NONFINITE_OUTPUT)
+    a.label("_s1_sig_ok")
     a.str_d(10, SP, S_SIGMA1)
     # svd_r2 = sigma1^2 / frob2
     a.ldr_d(11, SP, S_SVDR2)
@@ -2510,6 +2628,12 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.b("_s1_un_loop")
 
     a.label("_s1_un_done")
+    # Reject degenerate S_b == 0 early with deterministic EXIT_NONFINITE_OUTPUT (25)!
+    a.fabs_d(0, 9)
+    a.fcmp_d_zero(0)
+    a.b_cond("gt", "_s1_sb_ok")
+    exit_code(EXIT_NONFINITE_OUTPUT)
+    a.label("_s1_sb_ok")
     # Canonical sign: if S_b < 0, negate u, v, S_b
     a.fcmp_d_zero(9)
     a.b_cond("ge", "_s1_sign_ok")
@@ -2873,6 +2997,11 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.add_imm(9, 9, 1); a.b("_s3_b_x")
 
     a.label("_s3_b_renorm")
+    a.fabs_d(0, 12)
+    a.fcmp_d_zero(0)
+    a.b_cond("gt", "_s3_bsum_ok")
+    exit_code(EXIT_NONFINITE_OUTPUT)
+    a.label("_s3_bsum_ok")
     a.movz(9, 0)
     a.label("_s3_br_b")
     a.cmp_reg(9, 19); a.b_cond("hs", "_s3_br_k_init")
@@ -3015,16 +3144,23 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.movz(21, 8)
     a.label("_mc_act_ok")
 
-    # 4a. Initialize 8 SplitMix64 states for paths m..m+7 into [SP + B_STATES]
+    # 4a. Initialize 8 SplitMix64 states via bijective SplitMix64 finalizer (zero stream overlap at seed=0!)
     a.ldr_x(0, SP, S_SEED)
     a.mov_imm64(1, 0x9E3779B97F4A7C15)
+    a.mov_imm64(6, 0xBF58476D1CE4E5B9)
+    a.mov_imm64(7, 0x94D049BB133111EB)
     a.add_imm(2, 19, 1)  # m + 1
+    a.add_imm(5, SP, B_STATES)
     a.movz(3, 0)
     a.label("_mc_sinit")
     a.cmp_imm(3, 8); a.b_cond("hs", "_mc_draw_mu")
     a.mul(4, 2, 1)
     a.eor_reg(4, 0, 4)
-    a.add_imm(5, SP, B_STATES)
+    a.eor_reg(4, 4, 4, lsr=30)
+    a.mul(4, 4, 6)
+    a.eor_reg(4, 4, 4, lsr=27)
+    a.mul(4, 4, 7)
+    a.eor_reg(4, 4, 4, lsr=31)
     a.str_x_idx(4, 5, 3)
     a.add_imm(2, 2, 1)
     a.add_imm(3, 3, 1)
@@ -3151,11 +3287,12 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.ldp_q(4, 5, 2, 0); a.ldp_q(6, 7, 2, 32)
     a.fmla_2d(0, 8, 4); a.fmla_2d(1, 8, 5); a.fmla_2d(2, 8, 6); a.fmla_2d(3, 8, 7)
 
-    # FUSED DUAL 4-WAY EXP: m = exp(z), p = exp(-m) IN-REGISTER (skip +709 clamp on -m <= 0)!
-    emit_exp_8d_fast(a, cp)
+    # FUSED DUAL 4-WAY EXP: m = exp(z), p = exp(-m) via inlined full-range split-k emit_exp_8d_body
+    # (identical instruction generator to _exp_8d_sub audited in Mode 99!)
+    emit_exp_8d_body(a, cp)
     for i in range(4):
         a.fneg_2d(i, i)
-    emit_exp_8d_fast(a, cp, skip_hi_clamp=True)
+    emit_exp_8d_body(a, cp)
 
     # S_next = S * p_c; e65_coh += S_next; a65 += v_pow[k_step] * S_next!
     a.ldp_q(4, 5, SP, B_SURV); a.ldp_q(6, 7, SP, B_SURV + 32)
@@ -3186,11 +3323,11 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.mov_16b(1, 0); a.mov_16b(2, 0); a.mov_16b(3, 0)
     a.ldp_q(4, 5, 2, 0); a.ldp_q(6, 7, 2, 32)
     a.fmla_2d(0, 8, 4); a.fmla_2d(1, 8, 5); a.fmla_2d(2, 8, 6); a.fmla_2d(3, 8, 7)
-    emit_exp_8d_fast(a, cp)  # v0..v3 = m_tail
+    a.bl("_exp_8d_sub")  # v0..v3 = m_tail
     a.stp_q(0, 1, SP, B_EPS); a.stp_q(2, 3, SP, B_EPS + 32)
     for i in range(4):
         a.fneg_2d(i, i)
-    emit_exp_8d_fast(a, cp, skip_hi_clamp=True)  # v0..v3 = p_tail
+    a.bl("_exp_8d_sub")  # v0..v3 = p_tail
 
     # e65_coh += -0.5*S_N + S_N / m_tail (completes exact telescoping sum!)
     a.ldp_q(4, 5, SP, B_SURV); a.ldp_q(6, 7, SP, B_SURV + 32)
@@ -3244,10 +3381,10 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.mov_16b(1, 0); a.mov_16b(2, 0); a.mov_16b(3, 0)
     a.ldp_q(4, 5, SP, B_KCURR); a.ldp_q(6, 7, SP, B_KCURR + 32)
     a.fmla_2d(0, 8, 4); a.fmla_2d(1, 8, 5); a.fmla_2d(2, 8, 6); a.fmla_2d(3, 8, 7)
-    emit_exp_8d_fast(a, cp)
+    a.bl("_exp_8d_sub")
     for i in range(4):
         a.fneg_2d(i, i)
-    emit_exp_8d_fast(a, cp, skip_hi_clamp=True)  # v0..v3 = l_1 = p_0!
+    a.bl("_exp_8d_sub")  # v0..v3 = l_1 = p_0!
     a.stp_q(0, 1, SP, B_SURV); a.stp_q(2, 3, SP, B_SURV + 32)
 
     # T0_acc starts at L_0 + 0.5*l_1 = 0.1 + 1.4*l_1 (so loop x=1..A-2 just does T0 += l_{x+1}!)
@@ -3283,10 +3420,10 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.mov_16b(1, 0); a.mov_16b(2, 0); a.mov_16b(3, 0)
     a.ldp_q(4, 5, SP, B_KCURR); a.ldp_q(6, 7, SP, B_KCURR + 32)
     a.fmla_2d(0, 8, 4); a.fmla_2d(1, 8, 5); a.fmla_2d(2, 8, 6); a.fmla_2d(3, 8, 7)
-    emit_exp_8d_fast(a, cp)
+    emit_exp_8d_body(a, cp)
     for i in range(4):
         a.fneg_2d(i, i)
-    emit_exp_8d_fast(a, cp, skip_hi_clamp=True)
+    emit_exp_8d_body(a, cp)
     a.ldp_q(4, 5, SP, B_SURV); a.ldp_q(6, 7, SP, B_SURV + 32)
     a.fmul_2d(0, 0, 4); a.fmul_2d(1, 1, 5); a.fmul_2d(2, 2, 6); a.fmul_2d(3, 3, 7)
     a.stp_q(0, 1, SP, B_SURV); a.stp_q(2, 3, SP, B_SURV + 32)
@@ -3313,10 +3450,10 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.mov_16b(1, 0); a.mov_16b(2, 0); a.mov_16b(3, 0)
     a.ldp_q(4, 5, SP, B_KCURR); a.ldp_q(6, 7, SP, B_KCURR + 32)
     a.fmla_2d(0, 8, 4); a.fmla_2d(1, 8, 5); a.fmla_2d(2, 8, 6); a.fmla_2d(3, 8, 7)
-    emit_exp_8d_fast(a, cp)
+    emit_exp_8d_body(a, cp)
     for i in range(4):
         a.fneg_2d(i, i)
-    emit_exp_8d_fast(a, cp, skip_hi_clamp=True)
+    emit_exp_8d_body(a, cp)
     a.ldp_q(4, 5, SP, B_SURV); a.ldp_q(6, 7, SP, B_SURV + 32)
     a.fmul_2d(0, 0, 4); a.fmul_2d(1, 1, 5); a.fmul_2d(2, 2, 6); a.fmul_2d(3, 3, 7)
     a.stp_q(0, 1, SP, B_SURV); a.stp_q(2, 3, SP, B_SURV + 32)
@@ -3332,7 +3469,7 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.mov_16b(1, 0); a.mov_16b(2, 0); a.mov_16b(3, 0)
     a.ldp_q(4, 5, SP, B_KCURR); a.ldp_q(6, 7, SP, B_KCURR + 32)
     a.fmla_2d(0, 8, 4); a.fmla_2d(1, 8, 5); a.fmla_2d(2, 8, 6); a.fmla_2d(3, 8, 7)
-    emit_exp_8d_fast(a, cp)  # v0..v3 = m_last
+    a.bl("_exp_8d_sub")  # v0..v3 = m_last
 
     a.ldp_q(4, 5, SP, B_SURV); a.ldp_q(6, 7, SP, B_SURV + 32)
     for i in range(4):
@@ -3408,8 +3545,8 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
         a.add_imm(2, 23, 64 + sc_start * 8)
         a.bl("_compute_fan_stats")
 
-    # Solvency-II 99.5% Longevity Capital Requirement:
-    # scr_abs = a65_p995 (slot 31) - a65_mean (slot 27), scr_pct = 100 * scr_abs / a65_mean
+    # Run-Off 99.5% Longevity Capital Proxy:
+    # runoff_995_cap_abs = a65_p995 (slot 31) - a65_mean (slot 27), runoff_995_cap_pct = 100 * abs / a65_mean
     a.ldr_d(0, 23, 64 + 31 * 8)
     a.ldr_d(1, 23, 64 + 27 * 8)
     a.fsub_d(2, 0, 1)
@@ -3477,9 +3614,54 @@ def emit_main(a: Asm, cp: ConstPool) -> None:
     a.ldr_x(0, SP, S_TMC1); a.ldr_x(1, SP, S_TMC0); a.sub_reg(0, 0, 1); a.str_x(0, 23, 56)
 
     # ==================================================================
-    # COMMON COMMIT & EXIT (TOCTOU-safe ftruncate AFTER alias check + check close rc!)
+    # COMMON COMMIT & EXIT: Deferred output open (NO empty file on error!)
+    # + TOCTOU-free (st_dev, st_ino) aliasing check + checked in_fd/out_fd close!
     # ==================================================================
     a.label("_write_and_exit")
+    a.ldr_x(0, SP, S_OUT_PATH)
+    a.movz(1, O_WRONLY_CREAT)
+    a.movz(2, 0o644)
+    a.movz(16, SYS_OPEN)
+    a.svc()
+    a.b_cond("cc", "_out_open_ok")
+    exit_code(EXIT_OUTPUT_IO)
+
+    a.label("_out_open_ok")
+    a.str_x(0, SP, S_OUT_FD)
+    a.add_imm(1, SP, ST_OUT_OFF)
+    a.movz(16, SYS_FSTAT64)
+    a.svc()
+    a.b_cond("cc", "_out_stat_ok")
+    exit_code(EXIT_OUTPUT_IO)
+
+    a.label("_out_stat_ok")
+    # Compare (st_dev [off 0, 4B], st_ino [off 8, 8B]) BEFORE any truncation!
+    a.ldr_w(2, SP, ST_IN_OFF + 0)
+    a.ldr_w(3, SP, ST_OUT_OFF + 0)
+    a.cmp_reg(2, 3, is64=False)
+    a.b_cond("ne", "_no_alias")
+    a.ldr_x(2, SP, ST_IN_OFF + 8)
+    a.ldr_x(3, SP, ST_OUT_OFF + 8)
+    a.cmp_reg(2, 3)
+    a.b_cond("ne", "_no_alias")
+    # Alias detected! Close both without truncating and exit 12!
+    a.ldr_x(0, SP, S_IN_FD)
+    a.movz(16, SYS_CLOSE); a.svc()
+    a.ldr_x(0, SP, S_OUT_FD)
+    a.movz(16, SYS_CLOSE); a.svc()
+    exit_code(EXIT_ALIAS)
+
+    a.label("_no_alias")
+    # Close input fd and CHECK return status (fail-closed EXIT_INPUT_IO!)
+    a.ldr_x(0, SP, S_IN_FD)
+    a.movz(16, SYS_CLOSE)
+    a.svc()
+    a.b_cond("cc", "_in_close_ok")
+    a.ldr_x(0, SP, S_OUT_FD)
+    a.movz(16, SYS_CLOSE); a.svc()
+    exit_code(EXIT_INPUT_IO)
+
+    a.label("_in_close_ok")
     a.ldr_x(0, SP, S_OUT_FD)
     a.movz(1, 0)
     a.movz(16, SYS_FTRUNCATE)
@@ -3564,6 +3746,8 @@ def build_macho(out_path: Path = DIST_PATH) -> int:
     img[CONST_OFF : CONST_OFF + len(const_bytes)] = const_bytes
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if out_path.exists():
+        out_path.unlink()
     out_path.write_bytes(img)
     os.chmod(out_path, stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
 

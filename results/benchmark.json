@@ -1,6 +1,7 @@
 {
-  "generated_utc": "2026-12-24T15:53:11Z",
-  "hardware": "Apple M5 Max",
+  "generated_utc": "2026-12-24T16:34:57Z",
+  "hardware": "Apple M4",
+  "protocol": "3 warmup + 20 interleaved rotated rounds across matched native engines (pre-touched arena, excludes file I/O); 1 warmup + 5 runs for Python/NumPy",
   "workload": {
     "dataset": "US Total Mortality 2006-2024 (CDC NCHS + US Census)",
     "A": 101,
@@ -8,12 +9,13 @@
     "H": 40,
     "M": 100000,
     "n_bdv_iter": 80,
-    "timer": "ARM64 CNTVCT_EL0 / CNTFRQ_EL0 (pre-touched arena, excludes file I/O)"
+    "native_timer": "ARM64 CNTVCT_EL0 / CNTFRQ_EL0",
+    "python_timer": "Python time.perf_counter_ns()"
   },
   "arm64_macho_stats": {
-    "binary_bytes": 33120,
-    "total_instructions": 4735,
-    "neon_instructions": 2177,
+    "binary_bytes": 51104,
+    "total_instructions": 4564,
+    "neon_instructions": 1843,
     "dylib_count": 0,
     "undefined_symbols": 0
   },
@@ -21,57 +23,61 @@
     "arm64_macho": {
       "label": "Raw ARM64+NEON Mach-O (zero libc/libm)",
       "binary_path": "dist/leecarter_arm64",
-      "binary_bytes": 33120,
-      "binary_sha256": "8d29c2d5b30ef510f3528a01931d327378875e1b555a66c822f06514c6945a56",
-      "runs": 11,
-      "median_total_ms": 39.6546,
-      "min_total_ms": 39.5927,
-      "max_total_ms": 39.8155,
-      "median_bdv_ms": 0.6665,
-      "median_mc_ms": 38.9094
+      "binary_bytes": 51104,
+      "binary_sha256": "ac955816dc386b296cd01596fee52dfffd4667acdb1c4aaddf68ecaf96c146ab",
+      "timer": "ARM64 CNTVCT_EL0 / CNTFRQ_EL0",
+      "runs": 20,
+      "median_total_ms": 51.3557,
+      "min_total_ms": 50.2408,
+      "max_total_ms": 51.947,
+      "median_bdv_ms": 0.7956,
+      "median_mc_ms": 50.4707
     },
     "c_simd": {
-      "label": "C-SIMD (-O3 -mcpu=native <arm_neon.h>)",
+      "label": "C-SIMD (-O3 -mcpu=native <arm_neon.h>, matched)",
       "binary_path": "c_baseline/leecarter_c_simd",
       "binary_bytes": 50880,
-      "binary_sha256": "5c3ca72112cce7dd743fd5352820c197e2b7e96dfaa7481e8402b646cc06bd2a",
-      "runs": 11,
-      "median_total_ms": 46.4233,
-      "min_total_ms": 46.3727,
-      "max_total_ms": 46.5094,
-      "median_bdv_ms": 0.535,
-      "median_mc_ms": 45.8223
+      "binary_sha256": "54f9daead7387d982384d8d7dffecbda214fe4cde6e3d00a89cd78c1e045ef4b",
+      "timer": "ARM64 CNTVCT_EL0 / CNTFRQ_EL0",
+      "runs": 20,
+      "median_total_ms": 56.4374,
+      "min_total_ms": 55.529,
+      "max_total_ms": 56.6653,
+      "median_bdv_ms": 0.6265,
+      "median_mc_ms": 55.7395
     },
     "c_scalar": {
-      "label": "C-Scalar (-O3 -fno-tree-vectorize)",
+      "label": "C-Scalar (-O3 -fno-tree-vectorize, matched)",
       "binary_path": "c_baseline/leecarter_c",
-      "binary_bytes": 50824,
-      "binary_sha256": "829efaffb0be1786f96b9125b083ecf19f0ab4301b98d6ef492d04247cc988a2",
-      "runs": 11,
-      "median_total_ms": 72.2926,
-      "min_total_ms": 71.3704,
-      "max_total_ms": 72.4013,
-      "median_bdv_ms": 0.8308,
-      "median_mc_ms": 71.3973
+      "binary_bytes": 50792,
+      "binary_sha256": "cccf016c6f97a2c9b1d7ced7c147669b08a9dd4bc9170a94bffd8e496d3a24bd",
+      "timer": "ARM64 CNTVCT_EL0 / CNTFRQ_EL0",
+      "runs": 20,
+      "median_total_ms": 82.7164,
+      "min_total_ms": 82.0357,
+      "max_total_ms": 84.118,
+      "median_bdv_ms": 0.9488,
+      "median_mc_ms": 81.6985
     },
     "python_numpy": {
       "label": "Python / NumPy Reference",
+      "timer": "Python time.perf_counter_ns()",
       "runs": 5,
-      "median_total_ms": 122.7951,
-      "min_total_ms": 120.8625,
-      "max_total_ms": 128.033,
-      "median_bdv_ms": 3.3157,
-      "median_mc_ms": 119.2079
+      "median_total_ms": 142.043,
+      "min_total_ms": 141.055,
+      "max_total_ms": 143.201,
+      "median_bdv_ms": 3.9557,
+      "median_mc_ms": 137.6145
     }
   },
   "speedups": {
-    "arm64_vs_c_simd": 1.1707,
-    "arm64_vs_c_scalar": 1.8231,
-    "arm64_vs_python_numpy": 3.0966
+    "arm64_vs_c_simd": 1.099,
+    "arm64_vs_c_scalar": 1.6107,
+    "arm64_vs_python_numpy": 2.7659
   },
   "parity": {
-    "arm64_vs_c_simd_max_rel_scalar_diff": 1.5161601440087639e-15,
-    "arm64_vs_c_scalar_max_rel_scalar_diff": 1.8428508314975793e-14,
-    "arm64_vs_python_numpy_max_rel_scalar_diff": 3.0574215517707383e-15
+    "arm64_vs_c_simd_max_rel_scalar_diff": 1.406799058680857e-15,
+    "arm64_vs_c_scalar_max_rel_scalar_diff": 2.0442923734749465e-14,
+    "arm64_vs_python_numpy_max_rel_scalar_diff": 6.3373063577724235e-15
   }
 }

@@ -1,0 +1,441 @@
+{
+  "schema_version": "1.0",
+  "generated_utc": "2026-12-24T15:30:06Z",
+  "file_count": 62,
+  "files": [
+    {
+      "path": "processed/us_mortality_panel.json",
+      "url": "derived://from_pinned_raw_sources",
+      "description": "Parsed US 2006-2024 single-age (0..100+) mortality, exposure & Treasury yield panel",
+      "bytes": 464344,
+      "sha256": "1c195201ba64993903a981cd11e38542945fd2d4857d19639a9a398f9d83b645"
+    },
+    {
+      "path": "raw/census_2000_2010_intercensal.csv",
+      "url": "https://www2.census.gov/programs-surveys/popest/datasets/2000-2010/intercensal/national/us-est00int-alldata.csv",
+      "description": "US Census Bureau 2000-2010 National Intercensal Resident Population (July 1, single ages 0-84 & 85+)",
+      "bytes": 311043,
+      "sha256": "8ddb051141b3e7a0c8aab22dc78ea00d75f3f56d8ca9ec0dba5abf0d548775e5"
+    },
+    {
+      "path": "raw/census_2010_2020_intercensal.csv",
+      "url": "https://www2.census.gov/programs-surveys/popest/datasets/2010-2020/intercensal/national/asrh/nc-est2020int-agesex-res.csv",
+      "description": "US Census Bureau 2010-2020 National Intercensal Resident Population (July 1, single ages 0-100+)",
+      "bytes": 30083,
+      "sha256": "494672c99edd48ebc3f8052a0fdae54083ef7bc1467d9c5394de47cd8a1525e3"
+    },
+    {
+      "path": "raw/census_2020_2024_vintage2024.csv",
+      "url": "https://www2.census.gov/programs-surveys/popest/datasets/2020-2024/national/asrh/nc-est2024-agesex-res.csv",
+      "description": "US Census Bureau Vintage 2024 National Resident Population (July 1, single ages 0-100+)",
+      "bytes": 16171,
+      "sha256": "fbb151e8ae8554283dcbf192e6b420658ea444ee7d8849988aa1d5615183edf1"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2006_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/58_21/Table03_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 58_21 United States Complete Life Table 2006 (female)",
+      "bytes": 19647,
+      "sha256": "e8f3fa026defe6cd50dae679beef742094cfbbf6989e69827ce5b8978d326c39"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2006_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/58_21/Table02_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 58_21 United States Complete Life Table 2006 (male)",
+      "bytes": 19668,
+      "sha256": "1218dba646d6bea339fd6f623d40bf092d0c36f1af4a8738504d02251369c82a"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2006_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/58_21/Table01_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 58_21 United States Complete Life Table 2006 (total)",
+      "bytes": 19544,
+      "sha256": "a59983446e54f042a8cf87f60cad9b287f74305d3a4ea549ea8971fad75bef78"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2007_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/59_09/Table03_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 59_09 United States Complete Life Table 2007 (female)",
+      "bytes": 19535,
+      "sha256": "a124c4af4c6ffce5dd0ba7d4a0aa9c63d5ea3ca693b25e65bfccb1096113249c"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2007_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/59_09/Table02_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 59_09 United States Complete Life Table 2007 (male)",
+      "bytes": 19641,
+      "sha256": "32b63bedb414e3543aad30ca72d005483fa3c6fbe4b9c8f0825ef6aee5061460"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2007_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/59_09/Table01_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 59_09 United States Complete Life Table 2007 (total)",
+      "bytes": 19498,
+      "sha256": "9a3377492560f2176446393ddb591a0f21b4cbaa4f85ba63be19fbbc9ed1e354"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2008_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/61_03/Table03_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 61_03 United States Complete Life Table 2008 (female)",
+      "bytes": 19666,
+      "sha256": "3329699012a41fdc5b5070c76af3c39567fb2d8bf035923f1a4e01d9517967e8"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2008_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/61_03/Table02_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 61_03 United States Complete Life Table 2008 (male)",
+      "bytes": 19563,
+      "sha256": "233728526265776043edc20bec15b6bba1fadae31d16dfdb0f706e367ee93844"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2008_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/61_03/Table01_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 61_03 United States Complete Life Table 2008 (total)",
+      "bytes": 20550,
+      "sha256": "50cf43b6c2d3cda1fff40b80b368ed81d317f29b01c9c2915ed4b6e0f969364a"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2009_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/62_07/Table03_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 62_07 United States Complete Life Table 2009 (female)",
+      "bytes": 18058,
+      "sha256": "7153f73d37306af2c15a08326f299f420a03044082010e8e56caeeafe65bead8"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2009_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/62_07/Table02_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 62_07 United States Complete Life Table 2009 (male)",
+      "bytes": 18153,
+      "sha256": "d5c1b1f6a4a70780367f45445ea8f1365b155219017b527e02cce520e73535d9"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2009_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/62_07/Table01_Intercensal.xlsx",
+      "description": "CDC NCHS NVSR 62_07 United States Complete Life Table 2009 (total)",
+      "bytes": 18138,
+      "sha256": "8084e7c1bc0ad376a15a7f707d5a5ef99bf4baf96d606eef26bfd3beeb26521c"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2010_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/63_07/Table03.xlsx",
+      "description": "CDC NCHS NVSR 63_07 United States Complete Life Table 2010 (female)",
+      "bytes": 18202,
+      "sha256": "8935b323379a84b4848c211e11c7449ab0ff2a88ae28225c1673ec624ab5c394"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2010_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/63_07/Table02.xlsx",
+      "description": "CDC NCHS NVSR 63_07 United States Complete Life Table 2010 (male)",
+      "bytes": 18169,
+      "sha256": "cf6604562d79049bf9d388b1a6d6a934e487ce8c08ccb218e42f7254afd5ca2e"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2010_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/63_07/Table01.xlsx",
+      "description": "CDC NCHS NVSR 63_07 United States Complete Life Table 2010 (total)",
+      "bytes": 18179,
+      "sha256": "b11ea33ca536e801d64b1246b519b7d90d9cf7551860307f1d61317a3e97bfa4"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2011_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/64_11/Table03.xlsx",
+      "description": "CDC NCHS NVSR 64_11 United States Complete Life Table 2011 (female)",
+      "bytes": 17773,
+      "sha256": "3a00f867a7e33b951fb55578885fbd0d8d45c2fb54d7c6d5cac4cd2ed22b82a7"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2011_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/64_11/Table02.xlsx",
+      "description": "CDC NCHS NVSR 64_11 United States Complete Life Table 2011 (male)",
+      "bytes": 17968,
+      "sha256": "604197511f1d4db0ff20edc65c5ca152b2b67e644118a1544f534fd52915b175"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2011_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/64_11/Table01.xlsx",
+      "description": "CDC NCHS NVSR 64_11 United States Complete Life Table 2011 (total)",
+      "bytes": 18093,
+      "sha256": "16afaca823d366508ed165ec76d5c2c92a2110afe7adb5a287bd04f9ffe65a83"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2012_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/65_08/Table03.xlsx",
+      "description": "CDC NCHS NVSR 65_08 United States Complete Life Table 2012 (female)",
+      "bytes": 18026,
+      "sha256": "afaa5e969cfdf38599bf07aeb0dde52a4eed6515f6ea87e02c1f85d54adef3f6"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2012_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/65_08/Table02.xlsx",
+      "description": "CDC NCHS NVSR 65_08 United States Complete Life Table 2012 (male)",
+      "bytes": 17988,
+      "sha256": "55fa5552026daf877ca4036991b00f1baec2a7fa01e9187aaf94a71353d1df8a"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2012_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/65_08/Table01.xlsx",
+      "description": "CDC NCHS NVSR 65_08 United States Complete Life Table 2012 (total)",
+      "bytes": 18099,
+      "sha256": "06d84c397ead82cdd1b6bcd5bd458621c690b8d0cb5cce91ca8f9e271e899325"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2013_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/66_03/Table03.xlsx",
+      "description": "CDC NCHS NVSR 66_03 United States Complete Life Table 2013 (female)",
+      "bytes": 19239,
+      "sha256": "ca3c04ea21db8578f70c93620cb222e49ccf82818074224e6aad28045f1449ef"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2013_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/66_03/Table02.xlsx",
+      "description": "CDC NCHS NVSR 66_03 United States Complete Life Table 2013 (male)",
+      "bytes": 19055,
+      "sha256": "cd8e755699987d249269adf4e17f6d349d982a428fdc38c1f8ffd8cf4f1b9f02"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2013_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/66_03/Table01.xlsx",
+      "description": "CDC NCHS NVSR 66_03 United States Complete Life Table 2013 (total)",
+      "bytes": 18834,
+      "sha256": "a4e9900efa7be358f09f6775b6af4c342378a696fafefa11f94a249d99f0e356"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2014_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/66_04/Table03.xlsx",
+      "description": "CDC NCHS NVSR 66_04 United States Complete Life Table 2014 (female)",
+      "bytes": 19082,
+      "sha256": "e17fa58dbeb1bf4537130337257f0587a0eccf3c9d916481202dbe9b4bf03fad"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2014_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/66_04/Table02.xlsx",
+      "description": "CDC NCHS NVSR 66_04 United States Complete Life Table 2014 (male)",
+      "bytes": 19048,
+      "sha256": "0c23694646e85a287cb9004e7594df03fd87e6b5dfae6eac562aed8ebb8fe121"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2014_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/66_04/Table01.xlsx",
+      "description": "CDC NCHS NVSR 66_04 United States Complete Life Table 2014 (total)",
+      "bytes": 18808,
+      "sha256": "c5692d53374a9395374b80175ce8fff6d37a8be7060f2c1f11c65c0a449054c6"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2015_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/67_07/table03.xlsx",
+      "description": "CDC NCHS NVSR 67_07 United States Complete Life Table 2015 (female)",
+      "bytes": 18142,
+      "sha256": "f1959a5e83b9c70e04053b20958558bda0049abb1c2af3f1c5de666315551f46"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2015_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/67_07/table02.xlsx",
+      "description": "CDC NCHS NVSR 67_07 United States Complete Life Table 2015 (male)",
+      "bytes": 18108,
+      "sha256": "12389b96534415653d43edaeb2010077bc4c272c6d0efe429b93f27b3b341b57"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2015_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/67_07/table01.xlsx",
+      "description": "CDC NCHS NVSR 67_07 United States Complete Life Table 2015 (total)",
+      "bytes": 18453,
+      "sha256": "5bb6baffc0ab696020c435d14c97e312463be7458f21de1dec20fefe6c96f802"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2016_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/68_04/table03.xlsx",
+      "description": "CDC NCHS NVSR 68_04 United States Complete Life Table 2016 (female)",
+      "bytes": 19393,
+      "sha256": "14fc247a563131ae8ce7982d54f99c7c67d0a93fec2f5bba840b879805b7a6fa"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2016_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/68_04/table02.xlsx",
+      "description": "CDC NCHS NVSR 68_04 United States Complete Life Table 2016 (male)",
+      "bytes": 19355,
+      "sha256": "b74b0e058f454a9af8d4fee0a36c6f4c472633631cec44d1c72d7afc7bbb475d"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2016_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/68_04/table01.xlsx",
+      "description": "CDC NCHS NVSR 68_04 United States Complete Life Table 2016 (total)",
+      "bytes": 19461,
+      "sha256": "4dbd702e40305dea7d00a2edd2df62fa9b9622987989a476911b6c6e2d4ec4f7"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2017_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/68_07/Table03.xlsx",
+      "description": "CDC NCHS NVSR 68_07 United States Complete Life Table 2017 (female)",
+      "bytes": 19465,
+      "sha256": "e7f8eff61b664375541f65996632dce4ce4366d6e8135fbe8c29386476afa403"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2017_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/68_07/Table02.xlsx",
+      "description": "CDC NCHS NVSR 68_07 United States Complete Life Table 2017 (male)",
+      "bytes": 19451,
+      "sha256": "65aa9bb7d4413c3f13fbcab5429341ddcb904114cf5222b56f809b57241d5c86"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2017_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/68_07/Table01.xlsx",
+      "description": "CDC NCHS NVSR 68_07 United States Complete Life Table 2017 (total)",
+      "bytes": 19437,
+      "sha256": "a3815aab189f9070155f563ccd4d36f3c17d9bd8017e5dddd9cf3ad4adca5d43"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2018_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/69-12/Table03.xlsx",
+      "description": "CDC NCHS NVSR 69-12 United States Complete Life Table 2018 (female)",
+      "bytes": 20930,
+      "sha256": "f8d1e04c3cfb2c26de715e85918e7162240dc696d06543bde4d23590b776550c"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2018_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/69-12/Table02.xlsx",
+      "description": "CDC NCHS NVSR 69-12 United States Complete Life Table 2018 (male)",
+      "bytes": 20906,
+      "sha256": "927e3bf671de5cd0afb2539fa049e5c00c5a1fbc88f3aac136148587d047c520"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2018_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/69-12/Table01.xlsx",
+      "description": "CDC NCHS NVSR 69-12 United States Complete Life Table 2018 (total)",
+      "bytes": 20885,
+      "sha256": "ff8daa6bc27f5fd139abb660e7c7e5e62e7eeafaebf9718fd592dd6aea54c7e8"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2019_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/70-19/Table03.xlsx",
+      "description": "CDC NCHS NVSR 70-19 United States Complete Life Table 2019 (female)",
+      "bytes": 20850,
+      "sha256": "cc812d34519cfa8c21be4ced51813d529aea292e59272eb354dd0e11ee68ff74"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2019_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/70-19/Table02.xlsx",
+      "description": "CDC NCHS NVSR 70-19 United States Complete Life Table 2019 (male)",
+      "bytes": 20791,
+      "sha256": "0f039922cf41bb31c296d08aa9fdc13b07fa994ec36a4238dc79557a9d6d0da7"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2019_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/70-19/Table01.xlsx",
+      "description": "CDC NCHS NVSR 70-19 United States Complete Life Table 2019 (total)",
+      "bytes": 20882,
+      "sha256": "caab57162fd4bf7d498f966f0dbb816cca81de9472257da59282dbb881678ba9"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2020_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/71-01/table03.xlsx",
+      "description": "CDC NCHS NVSR 71-01 United States Complete Life Table 2020 (female)",
+      "bytes": 20755,
+      "sha256": "87b1d8d8fb013b810e58fe6444682c1efd28d5c9468952ebc1e36efa6dfe81a8"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2020_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/71-01/table02.xlsx",
+      "description": "CDC NCHS NVSR 71-01 United States Complete Life Table 2020 (male)",
+      "bytes": 20777,
+      "sha256": "07e8f1646296dc17735d0fc578f1558a97bbe2c9e1f7d2b96481d30c57dd51c8"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2020_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/71-01/table01.xlsx",
+      "description": "CDC NCHS NVSR 71-01 United States Complete Life Table 2020 (total)",
+      "bytes": 20756,
+      "sha256": "a03fc131f5518d00f655fded413b8a832dd9324e40b0cf9ed398a59742a2c405"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2021_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/72-12/Table03.xlsx",
+      "description": "CDC NCHS NVSR 72-12 United States Complete Life Table 2021 (female)",
+      "bytes": 20833,
+      "sha256": "e681e11c6927f11b864b3330fef4ddcdc784bcdab15bb0f9c7169c2465e87fda"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2021_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/72-12/Table02.xlsx",
+      "description": "CDC NCHS NVSR 72-12 United States Complete Life Table 2021 (male)",
+      "bytes": 20792,
+      "sha256": "7da17d79c395e230a7c72bb43f844635671af4a0db726629d19a8eede59ca13e"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2021_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/72-12/Table01.xlsx",
+      "description": "CDC NCHS NVSR 72-12 United States Complete Life Table 2021 (total)",
+      "bytes": 20764,
+      "sha256": "7ae5169a8f754c3803188f1e845872dad123caf6ddd4ea624f794196a4edc186"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2022_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-02/table03.xlsx",
+      "description": "CDC NCHS NVSR 74-02 United States Complete Life Table 2022 (female)",
+      "bytes": 20523,
+      "sha256": "d00c7ddf1b945918c67126f03f77a89e8ea9168500195e94679b4ab43ed412ed"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2022_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-02/table02.xlsx",
+      "description": "CDC NCHS NVSR 74-02 United States Complete Life Table 2022 (male)",
+      "bytes": 20561,
+      "sha256": "3b4be1cd02973474d59a30a3cceb0fe8bae88add78ff478b79ca7c9105b2e227"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2022_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-02/table01.xlsx",
+      "description": "CDC NCHS NVSR 74-02 United States Complete Life Table 2022 (total)",
+      "bytes": 20569,
+      "sha256": "04e961f8668f1e863ca5bcd53586eec4b65735c89eb1a4301361f71d35a9d0fd"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2023_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-06/Table03.xlsx",
+      "description": "CDC NCHS NVSR 74-06 United States Complete Life Table 2023 (female)",
+      "bytes": 20588,
+      "sha256": "15b2dfe31dbefdeba17ca2d26d8684c821d18ca4a74252b57623299ecc15e8d6"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2023_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-06/Table02.xlsx",
+      "description": "CDC NCHS NVSR 74-06 United States Complete Life Table 2023 (male)",
+      "bytes": 20557,
+      "sha256": "80dda2d2a8109e7c1221c6dd5f6adcda75b819f383088e6aca05eec5a9e31015"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2023_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-06/Table01.xlsx",
+      "description": "CDC NCHS NVSR 74-06 United States Complete Life Table 2023 (total)",
+      "bytes": 20577,
+      "sha256": "9626e4b04280b843f20ead87ae8c4d99a385fe368e836ea1ef54d897c1f7a4cf"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2024_female.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/75-05/Table03.xlsx",
+      "description": "CDC NCHS NVSR 75-05 United States Complete Life Table 2024 (female)",
+      "bytes": 20519,
+      "sha256": "3024d85dc0566dfad80a4ea76dc988694f7a276a6f15e6b2316ad5e9cf5477ef"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2024_male.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/75-05/Table02.xlsx",
+      "description": "CDC NCHS NVSR 75-05 United States Complete Life Table 2024 (male)",
+      "bytes": 20518,
+      "sha256": "f7908e92f47f6250308d671abb0a30b74f86aa5d3e6d402a5d092054ed8a5ea0"
+    },
+    {
+      "path": "raw/nchs_us_lifetable_2024_total.xlsx",
+      "url": "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/75-05/Table01.xlsx",
+      "description": "CDC NCHS NVSR 75-05 United States Complete Life Table 2024 (total)",
+      "bytes": 20584,
+      "sha256": "d9ce5588403433666c26eaf178ed7afd0cd591c65b3b08dcba2b76fcf5dcdd3c"
+    },
+    {
+      "path": "raw/treasury_yield_curve_2026.csv",
+      "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2026/all?type=daily_treasury_yield_curve&field_tdr_date_value=2026&page&_format=csv",
+      "description": "US Department of the Treasury Daily Par Yield Curve Rates (2026)",
+      "bytes": 19955,
+      "sha256": "5d8af37f48dbde974833d672ac9d5c61959897fbbf2ada7d84d2004cca038331"
+    }
+  ]
+}

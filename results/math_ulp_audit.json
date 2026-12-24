@@ -1,0 +1,41 @@
+{
+  "generated_utc": "2026-12-24T15:53:08Z",
+  "reference": "mpmath 50 decimal digits",
+  "domains": {
+    "ln": "[5e-324 (min IEEE-754 subnormal), 1.7976931348623157e308]",
+    "exp": "[-745.13, +709.7827]",
+    "cos_sin": "[-1e6, +1e6]"
+  },
+  "engines": {
+    "arm64_macho": {
+      "n_points": 1024,
+      "ln_max_ulp": 1,
+      "ln_subnormal_5e324_ulp": 0,
+      "exp_max_ulp": 2,
+      "exp_subnormal_neg745_13_ulp": 0,
+      "exp_top_709_7827_ulp": 1,
+      "cos_max_ulp": 1,
+      "sin_max_ulp": 1
+    },
+    "c_simd": {
+      "n_points": 1024,
+      "ln_max_ulp": 1,
+      "ln_subnormal_5e324_ulp": 0,
+      "exp_max_ulp": 2,
+      "exp_subnormal_neg745_13_ulp": 0,
+      "exp_top_709_7827_ulp": 1,
+      "cos_max_ulp": 1,
+      "sin_max_ulp": 1
+    },
+    "c_scalar": {
+      "n_points": 1024,
+      "ln_max_ulp": 1,
+      "ln_subnormal_5e324_ulp": 0,
+      "exp_max_ulp": 2,
+      "exp_subnormal_neg745_13_ulp": 0,
+      "exp_top_709_7827_ulp": 1,
+      "cos_max_ulp": 1,
+      "sin_max_ulp": 1
+    }
+  }
+}

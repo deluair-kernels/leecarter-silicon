@@ -1,0 +1,77 @@
+{
+  "generated_utc": "2026-12-24T15:53:11Z",
+  "hardware": "Apple M5 Max",
+  "workload": {
+    "dataset": "US Total Mortality 2006-2024 (CDC NCHS + US Census)",
+    "A": 101,
+    "T": 19,
+    "H": 40,
+    "M": 100000,
+    "n_bdv_iter": 80,
+    "timer": "ARM64 CNTVCT_EL0 / CNTFRQ_EL0 (pre-touched arena, excludes file I/O)"
+  },
+  "arm64_macho_stats": {
+    "binary_bytes": 33120,
+    "total_instructions": 4735,
+    "neon_instructions": 2177,
+    "dylib_count": 0,
+    "undefined_symbols": 0
+  },
+  "engines": {
+    "arm64_macho": {
+      "label": "Raw ARM64+NEON Mach-O (zero libc/libm)",
+      "binary_path": "dist/leecarter_arm64",
+      "binary_bytes": 33120,
+      "binary_sha256": "8d29c2d5b30ef510f3528a01931d327378875e1b555a66c822f06514c6945a56",
+      "runs": 11,
+      "median_total_ms": 39.6546,
+      "min_total_ms": 39.5927,
+      "max_total_ms": 39.8155,
+      "median_bdv_ms": 0.6665,
+      "median_mc_ms": 38.9094
+    },
+    "c_simd": {
+      "label": "C-SIMD (-O3 -mcpu=native <arm_neon.h>)",
+      "binary_path": "c_baseline/leecarter_c_simd",
+      "binary_bytes": 50880,
+      "binary_sha256": "5c3ca72112cce7dd743fd5352820c197e2b7e96dfaa7481e8402b646cc06bd2a",
+      "runs": 11,
+      "median_total_ms": 46.4233,
+      "min_total_ms": 46.3727,
+      "max_total_ms": 46.5094,
+      "median_bdv_ms": 0.535,
+      "median_mc_ms": 45.8223
+    },
+    "c_scalar": {
+      "label": "C-Scalar (-O3 -fno-tree-vectorize)",
+      "binary_path": "c_baseline/leecarter_c",
+      "binary_bytes": 50824,
+      "binary_sha256": "829efaffb0be1786f96b9125b083ecf19f0ab4301b98d6ef492d04247cc988a2",
+      "runs": 11,
+      "median_total_ms": 72.2926,
+      "min_total_ms": 71.3704,
+      "max_total_ms": 72.4013,
+      "median_bdv_ms": 0.8308,
+      "median_mc_ms": 71.3973
+    },
+    "python_numpy": {
+      "label": "Python / NumPy Reference",
+      "runs": 5,
+      "median_total_ms": 122.7951,
+      "min_total_ms": 120.8625,
+      "max_total_ms": 128.033,
+      "median_bdv_ms": 3.3157,
+      "median_mc_ms": 119.2079
+    }
+  },
+  "speedups": {
+    "arm64_vs_c_simd": 1.1707,
+    "arm64_vs_c_scalar": 1.8231,
+    "arm64_vs_python_numpy": 3.0966
+  },
+  "parity": {
+    "arm64_vs_c_simd_max_rel_scalar_diff": 1.5161601440087639e-15,
+    "arm64_vs_c_scalar_max_rel_scalar_diff": 1.8428508314975793e-14,
+    "arm64_vs_python_numpy_max_rel_scalar_diff": 3.0574215517707383e-15
+  }
+}

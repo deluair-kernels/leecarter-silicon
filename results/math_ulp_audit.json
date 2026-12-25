@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-12-24T16:34:50Z",
+  "generated_utc": "2026-12-25T09:29:02Z",
   "reference": "mpmath 85 decimal digits",
   "domains": {
     "ln": "[5e-324 (min IEEE-754 subnormal), 1.7976931348623157e308] (incl. 512 dense points near 1.0 + 1.0009672)",

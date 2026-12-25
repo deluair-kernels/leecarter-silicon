@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-12-24T16:34:51Z",
+  "generated_utc": "2026-12-25T09:29:03Z",
   "engine": "dist/leecarter_arm64",
   "capital_metric_definition": "Run-Off 99.5% Longevity Capital Proxy: (Q_0.995(a_65) - E[a_65]) / E[a_65] over the full run-off lifetime annuity distribution. Distinct from EIOPA Solvency II Article 101 (one-year 99.5% VaR of Basic Own Funds); deterministic EIOPA Article 138 permanent -20% mortality probability stress is reported separately as a regulatory benchmark comparator.",
   "deaths_methodology_note": "Deaths D_{x,t} = m_{x,t} * E_{x,t} are implied/reconstructed counts from NCHS life-table central rates multiplied by Census resident exposures (2024 US Total implied deaths = 3,135,124.2 vs 3,072,666 registered US deaths in CDC NCHS Data Brief No. 548).",
@@ -55,13 +55,13 @@
             "M": 100000
           },
           "timing": {
-            "ticks_total": 1238722,
-            "ticks_bdv": 18700,
-            "ticks_mc": 1217869,
+            "ticks_total": 1063506,
+            "ticks_bdv": 15183,
+            "ticks_mc": 1046496,
             "cntfrq": 24000000,
-            "elapsed_ms": 51.613416666666666,
-            "bdv_ms": 0.7791666666666666,
-            "mc_ms": 50.74454166666666
+            "elapsed_ms": 44.31275,
+            "bdv_ms": 0.6326250000000001,
+            "mc_ms": 43.604
           },
           "scalars": {
             "svd_sigma1": 3.605108321912966,
@@ -817,13 +817,13 @@
             "M": 100000
           },
           "timing": {
-            "ticks_total": 1216006,
-            "ticks_bdv": 19194,
-            "ticks_mc": 1194553,
+            "ticks_total": 1057652,
+            "ticks_bdv": 15925,
+            "ticks_mc": 1039750,
             "cntfrq": 24000000,
-            "elapsed_ms": 50.666916666666665,
-            "bdv_ms": 0.79975,
-            "mc_ms": 49.773041666666664
+            "elapsed_ms": 44.06883333333334,
+            "bdv_ms": 0.6635416666666667,
+            "mc_ms": 43.32291666666667
           },
           "scalars": {
             "svd_sigma1": 3.806790839897741,
@@ -1579,13 +1579,13 @@
             "M": 100000
           },
           "timing": {
-            "ticks_total": 1208436,
-            "ticks_bdv": 18738,
-            "ticks_mc": 1187622,
+            "ticks_total": 1060276,
+            "ticks_bdv": 15412,
+            "ticks_mc": 1043018,
             "cntfrq": 24000000,
-            "elapsed_ms": 50.3515,
-            "bdv_ms": 0.7807499999999999,
-            "mc_ms": 49.48425
+            "elapsed_ms": 44.17816666666666,
+            "bdv_ms": 0.6421666666666667,
+            "mc_ms": 43.45908333333333
           },
           "scalars": {
             "svd_sigma1": 3.1932386329821147,
@@ -2358,13 +2358,13 @@
             "M": 100000
           },
           "timing": {
-            "ticks_total": 1214503,
-            "ticks_bdv": 13242,
-            "ticks_mc": 1199698,
+            "ticks_total": 1068079,
+            "ticks_bdv": 10907,
+            "ticks_mc": 1055912,
             "cntfrq": 24000000,
-            "elapsed_ms": 50.60429166666667,
-            "bdv_ms": 0.5517500000000001,
-            "mc_ms": 49.98741666666667
+            "elapsed_ms": 44.50329166666667,
+            "bdv_ms": 0.45445833333333335,
+            "mc_ms": 43.99633333333333
           },
           "scalars": {
             "svd_sigma1": 1.6728246055939622,
@@ -3130,13 +3130,13 @@
             "M": 100000
           },
           "timing": {
-            "ticks_total": 1208291,
-            "ticks_bdv": 13128,
-            "ticks_mc": 1193742,
+            "ticks_total": 1069397,
+            "ticks_bdv": 11079,
+            "ticks_mc": 1057003,
             "cntfrq": 24000000,
-            "elapsed_ms": 50.34545833333333,
-            "bdv_ms": 0.5469999999999999,
-            "mc_ms": 49.73925
+            "elapsed_ms": 44.55820833333333,
+            "bdv_ms": 0.461625,
+            "mc_ms": 44.04179166666667
           },
           "scalars": {
             "svd_sigma1": 1.7667443567713836,
@@ -3901,13 +3901,13 @@
             "M": 100000
           },
           "timing": {
-            "ticks_total": 1203686,
-            "ticks_bdv": 13248,
-            "ticks_mc": 1189035,
+            "ticks_total": 1038343,
+            "ticks_bdv": 10658,
+            "ticks_mc": 1026453,
             "cntfrq": 24000000,
-            "elapsed_ms": 50.15358333333334,
-            "bdv_ms": 0.5519999999999999,
-            "mc_ms": 49.543125
+            "elapsed_ms": 43.26429166666667,
+            "bdv_ms": 0.44408333333333333,
+            "mc_ms": 42.768875
           },
           "scalars": {
             "svd_sigma1": 1.6530878735031411,

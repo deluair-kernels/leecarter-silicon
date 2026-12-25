@@ -104,6 +104,56 @@ for f in results/empirical_longevity.json results/math_ulp_audit.json results/be
 done
 echo "PASS: all JSON receipts and visual assets present and non-empty"
 
+echo "=== 7b. Live Fair-C (-O3 -mcpu=native) FP64 Parity & 5-Rep Interleaved Receipt ==="
+"${PY_CMD[@]}" - << 'PYEOF'
+import json, statistics, subprocess, sys, tempfile
+from pathlib import Path
+import numpy as np
+from src.wire import FullOutput, pack_full_input, unpack_output
+
+panel = json.loads(Path("data/processed/us_mortality_panel.json").read_text(encoding="utf-8"))
+D = np.array(panel["populations"]["total"]["deaths_D"], dtype=np.float64)
+E = np.array(panel["populations"]["total"]["exposure_E"], dtype=np.float64)
+r20 = panel["treasury_curve"]["annuity_discount_rate"]
+payload = pack_full_input(D, E, H=40, x_ann=65, M=100_000, n_bdv_iter=80, discount_rate=r20)
+
+specs = [("arm64", Path("dist/leecarter_arm64")), ("fair_c", Path("c_baseline/leecarter_c_simd"))]
+times = {"arm64": [], "fair_c": []}
+outs = {}
+with tempfile.TemporaryDirectory() as td:
+    td_p = Path(td)
+    fi = td_p / "live.in"
+    fi.write_bytes(payload)
+    for r in range(6):  # 1 warmup + 5 interleaved measured reps
+        order = specs if (r % 2 == 0) else list(reversed(specs))
+        for key, b in order:
+            fo = td_p / f"{key}.out"
+            subprocess.run([str(b), str(fi), str(fo)], check=True)
+            o = unpack_output(fo.read_bytes())
+            assert isinstance(o, FullOutput)
+            outs[key] = o
+            if r >= 1:
+                times[key].append(o.elapsed_ms)
+
+arm_o, c_o = outs["arm64"], outs["fair_c"]
+max_abs = max(abs(arm_o.scalars[k] - c_o.scalars[k]) for k in arm_o.scalars)
+max_rel = max(
+    abs(arm_o.scalars[k] - c_o.scalars[k])
+    / (max(abs(c_o.scalars[k]), 1.0) if k == "max_death_match_rel_err" else max(abs(c_o.scalars[k]), 1e-12))
+    for k in arm_o.scalars
+)
+t_arm = statistics.median(times["arm64"])
+t_c = statistics.median(times["fair_c"])
+ratio = t_c / t_arm
+print(
+    f"Live Fair-C Receipt (5 reps): ARM64={t_arm:.2f} ms | Fair-C={t_c:.2f} ms | "
+    f"ratio={ratio:.4f}x | max_abs={max_abs:.3e} | max_rel={max_rel:.3e}"
+)
+if max_rel >= 1e-12:
+    print(f"FAIL: Fair-C FP64 parity exceeded 1e-12: max_rel={max_rel}", file=sys.stderr)
+    sys.exit(1)
+PYEOF
+
 echo "=== 8. Privacy & Clean-Repo Hygiene Scan (Text + Compiled Binaries) ==="
 "${PY_CMD[@]}" - << 'PYEOF'
 import pathlib, re, sys
@@ -119,6 +169,7 @@ at = chr(64)
 # Build privacy patterns dynamically so this scanner script does not self-trigger
 bad_patterns = [
     re.compile(sep + "Use" + "rs" + sep),
+    re.compile(sep + "ho" + "me" + sep),
     re.compile(sep + "pri" + "vate" + sep + "tm" + "p" + sep),
     re.compile(r"(?<![A-Za-z0-9_])" + sep + "tm" + "p" + sep + r"[A-Za-z0-9_-]"),
     re.compile(r"[A-Za-z0-9._%+-]+" + at + "(?:gma" + r"il|yah" + r"oo|hotm" + r"ail|utk|vols\.utk)\.com", re.IGNORECASE),

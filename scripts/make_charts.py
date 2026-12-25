@@ -109,7 +109,7 @@ def make_benchmark_figure(emp: dict, bench: dict) -> None:
     fig.suptitle(
         f"US Mortality Forecasting & Longevity Capital (CDC NCHS 2006–2024 · 20Y Treasury {r20_pct:.2f}% on {r_date})\n"
         f"{bench['hardware']} · Raw ARM64+NEON ({bench['arm64_macho_stats']['binary_bytes']:,} B, 0 dylibs): "
-        f"{t_arm:.2f} ms vs Matched -O3 NEON-C {t_csimd:.2f} ms ({sp_csimd:.2f}×, 20 interleaved reps)",
+        f"{t_arm:.2f} ms vs Fair -O3 -mcpu=native NEON-C {t_csimd:.2f} ms ({sp_csimd:.2f}×, 20 interleaved reps)",
         fontsize=12.2, fontweight="bold", color="#0F172A", y=0.975,
     )
 
@@ -240,7 +240,7 @@ def make_benchmark_figure(emp: dict, bench: dict) -> None:
     eng_keys = ["arm64_macho", "c_simd", "c_scalar", "python_numpy"]
     eng_labels = [
         f"Raw ARM64+NEON\n({bench['arm64_macho_stats']['binary_bytes']:,} B, 0 dylibs)",
-        "Matched C-SIMD\n(-O3 -mcpu=native NEON)",
+        "Fair C-SIMD\n(-O3 -mcpu=native NEON)",
         "Matched C-Scalar\n(-O3 -fno-tree-vectorize)",
         "Python / NumPy\n(perf_counter_ns)",
     ]
@@ -259,7 +259,14 @@ def make_benchmark_figure(emp: dict, bench: dict) -> None:
 
     for i, (bar, ms) in enumerate(zip(hbars, eng_ms)):
         ratio = ms / eng_ms[0]
-        tag = f"{ms:.2f} ms (1.00×)" if i == 0 else f"{ms:.2f} ms ({ratio:.2f}× slower)"
+        if i == 0:
+            tag = f"{ms:.2f} ms (1.00×)"
+        elif ratio < 0.995:
+            tag = f"{ms:.2f} ms ({ratio:.2f}×, {(1.0 - ratio) * 100.0:.1f}% faster)"
+        elif ratio <= 1.005:
+            tag = f"{ms:.2f} ms ({ratio:.2f}× parity)"
+        else:
+            tag = f"{ms:.2f} ms ({ratio:.2f}× slower)"
         ax.text(
             ms + max(eng_ms) * 0.015, bar.get_y() + bar.get_height() / 2.0,
             tag, va="center", ha="left", fontsize=8.5,

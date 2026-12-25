@@ -325,8 +325,8 @@ def run_benchmarks(panel: dict, td: Path) -> dict:
     # 3 interleaved warmup rounds + 20 interleaved measured runs across all 3 matched native engines
     native_specs = [
         ("arm64_macho", "Raw ARM64+NEON Mach-O (zero libc/libm)", ARM64_BIN),
-        ("c_simd", "C-SIMD (-O3 -mcpu=native <arm_neon.h>, matched)", C_SIMD_BIN),
-        ("c_scalar", "C-Scalar (-O3 -fno-tree-vectorize, matched)", C_SCALAR_BIN),
+        ("c_simd", "Fair C-SIMD (-O3 -mcpu=native <arm_neon.h>, matched)", C_SIMD_BIN),
+        ("c_scalar", "Matched C-Scalar (-O3 -mcpu=native -fno-tree-vectorize)", C_SCALAR_BIN),
     ]
     raw_totals: dict[str, list[float]] = {k: [] for k, _, _ in native_specs}
     raw_bdvs: dict[str, list[float]] = {k: [] for k, _, _ in native_specs}
@@ -394,11 +394,13 @@ def run_benchmarks(panel: dict, td: Path) -> dict:
         ("c_scalar", native_outs["c_scalar"]),
         ("python_numpy", py_last),
     ]:
+        max_abs = max(abs(arm_o.scalars[k] - cmp_o.scalars[k]) for k in arm_o.scalars)
         max_rel = max(
             abs(arm_o.scalars[k] - cmp_o.scalars[k])
             / (max(abs(cmp_o.scalars[k]), 1.0) if k == "max_death_match_rel_err" else max(abs(cmp_o.scalars[k]), 1e-12))
             for k in arm_o.scalars
         )
+        parity[f"arm64_vs_{k_eng}_max_abs_scalar_diff"] = max_abs
         parity[f"arm64_vs_{k_eng}_max_rel_scalar_diff"] = max_rel
 
     t_arm = float(bench_results["arm64_macho"]["median_total_ms"])
